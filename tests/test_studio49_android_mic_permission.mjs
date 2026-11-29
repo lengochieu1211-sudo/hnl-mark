@@ -11,7 +11,10 @@ assert.doesNotMatch(manifest,/android:name="android\.permission\.MODIFY_AUDIO_SE
 assert.match(java,/PermissionRequest\.RESOURCE_AUDIO_CAPTURE/);
 assert.match(java,/Manifest\.permission\.RECORD_AUDIO/);
 assert.match(gradle,/versionCode 2547/);
-assert.match(gradle,/applicationIdSuffix '\.trial2576'/);
+const debugId=gradle.match(/applicationIdSuffix '\.trial(\d+)'/);
+assert.ok(debugId&&Number(debugId[1])>=2547,'Isolated debug package required');
+assert.match(gradle,/applicationId 'vn\.hnl\.xaydung\.hnlmark'/);
+assert.ok(gradle.includes("'hnlmark_application_name', 'HNLMark STUDIO "+(Number(debugId[1])%100)+"'"),'Debug label must match package');
 assert.match(gradle,/versionName '2\.5\.47'/);
 assert.match(gradle,/versionNameSuffix '-studio-test'/);
 const issue=describeMicFailure({name:'NotReadableError',message:'Could not start audio source'});
