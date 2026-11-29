@@ -27,3 +27,19 @@ export function createVideoRenderStats(fps:number){
    },
  };
 }
+
+/** The browser preview counters are not sensor or encoded-frame counters.
+ * Only numeric, non-identifying track settings are included in the log. */
+export function videoInputSnapshot(settings?:MediaTrackSettings,quality?:Pick<VideoPlaybackQuality,'totalVideoFrames'|'droppedVideoFrames'>){
+ const metric=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
+ return {width:metric(settings?.width),height:metric(settings?.height),frameRate:metric(settings?.frameRate),
+   previewTotal:metric(quality?.totalVideoFrames),previewDropped:metric(quality?.droppedVideoFrames)};
+}
+export function videoPreviewDelta(start:ReturnType<typeof videoInputSnapshot>,end:ReturnType<typeof videoInputSnapshot>){
+ const delta=(a:number|null,b:number|null)=>a!==null&&b!==null&&b>=a?b-a:null;
+ return {previewFrames:delta(start.previewTotal,end.previewTotal),previewDroppedFrames:delta(start.previewDropped,end.previewDropped)};
+}
+export function recordingOutputEstimate(bytes:number,activeMs:number){
+ return Number.isFinite(bytes)&&bytes>=0&&Number.isFinite(activeMs)&&activeMs>0
+   ?Math.round(bytes*8000/activeMs):null;
+}

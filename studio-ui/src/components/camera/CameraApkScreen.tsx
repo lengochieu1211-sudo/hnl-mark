@@ -31,6 +31,7 @@ import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import { setAndroidCameraActive } from '../../services/deviceBridge';
 import { createStampedVideoCapture } from '../../services/stampedVideoCapture';
+import {recordingOutputEstimate} from '../../services/videoRenderDiagnostics';
 import {PHOTO_FILTERS,photoFilterCss,HD_CONTROLS,resolvePhotoEnhance} from '../../services/smartErase';
 import {startLivePhotoEnhance,type LiveHDSettings} from '../../services/livePhotoEnhance';
 import {createTimemarkCode} from '../../services/timemarkRenderer';
@@ -518,6 +519,14 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         const live=liveRef.current,source=streamRef.current;
         if(live&&source&&source.active){if(live.srcObject!==source)live.srcObject=source;void live.play().catch(()=>{});}
         const chunks=chunksRef.current.splice(0);const blob=new Blob(chunks,{type:rec.mimeType||type});
+        // Recorder configuration and aggregate byte rate are not measured codec bitrate.
+        // No location, serial, device ID, or user media is emitted.
+        const activeMs=Math.max(0,Date.now()-recordStartedAtRef.current-pausedTotalRef.current);
+        console.info('HNL_VIDEO_OUTPUT_DIAGNOSTICS',JSON.stringify({mimeType:rec.mimeType||type,
+          requestedFps:videoSettings.fps,requestedResolution:videoSettings.resolution,
+          width:capture.width,height:capture.height,videoBitsPerSecond:rec.videoBitsPerSecond,
+          audioBitsPerSecond:rec.audioBitsPerSecond,hasAudio,bytes:blob.size,activeMs,
+          estimatedContainerBitsPerSecond:recordingOutputEstimate(blob.size,activeMs)}));
         setIsRecording(false);
         if(!blob.size){triggerTransientToast('Không ghi được video.');setIsFinalizing(false);return;}
         const date=new Date(),item:MediaItem={id:`video-${Date.now()}`,title:`Video HNL ${date.toLocaleString('vi-VN')}`,

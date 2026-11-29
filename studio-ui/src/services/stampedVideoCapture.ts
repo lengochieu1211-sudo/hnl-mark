@@ -8,7 +8,7 @@ import {drawConfiguredStamp,isRenderableStamp} from './stampRenderer';
 import {capturedPhotoTurn,orientedFrameSize} from './capturedPhotoOrientation';
 import {cameraCenterCrop,outputAspect} from './cameraFrameGeometry';
 import {createVideoFramePacer,videoCanvasFilter} from './videoFramePacer';
-import {canCacheTimemarkLayer,createVideoRenderStats} from './videoRenderDiagnostics';
+import {canCacheTimemarkLayer,createVideoRenderStats,videoInputSnapshot,videoPreviewDelta} from './videoRenderDiagnostics';
 
 type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number};
 
@@ -61,6 +61,14 @@ export async function createStampedVideoCapture(
    layer=null;layerCtx=null;layerKey=null;
  };
  const stats=createVideoRenderStats(fps);
+ // Two snapshots only; avoid extra camera callbacks or pixel readbacks.
+ const readInput=()=>{
+   let settings:MediaTrackSettings|undefined,quality:VideoPlaybackQuality|undefined;
+   try{const source=video.srcObject;if(source instanceof MediaStream)settings=source.getVideoTracks()[0]?.getSettings();}catch{/* unavailable */}
+   try{quality=video.getVideoPlaybackQuality?.();}catch{/* unavailable */}
+   return videoInputSnapshot(settings,quality);
+ };
+ const inputStart=readInput();
  let active=true,frameId=0;
  const frame=(now:number)=>{
   if(!active)return;
@@ -116,12 +124,14 @@ export async function createStampedVideoCapture(
  return {stream,width:canvas.width,height:canvas.height,stop:()=>{
   if(!active)return;
   active=false;window.cancelAnimationFrame(frameId);
+  const inputEnd=readInput();
   releaseLayer();
   stream.getTracks().forEach(track=>track.stop());
   // Canvas-side timing only (includes any recorder pause). Never report
   // this as encoded FPS or actual dropped frames. No personal metadata.
   console.info('HNL_VIDEO_RENDER_DIAGNOSTICS',JSON.stringify({
-    width:canvas.width,height:canvas.height,...stats.summary()
+    width:canvas.width,height:canvas.height,...stats.summary(),inputStart,inputEnd,
+    ...videoPreviewDelta(inputStart,inputEnd)
   }));
  }};
 }
