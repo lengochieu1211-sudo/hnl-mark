@@ -8,6 +8,7 @@ import {drawConfiguredStamp,isRenderableStamp} from './stampRenderer';
 import {capturedPhotoTurn,orientedFrameSize} from './capturedPhotoOrientation';
 import {cameraCenterCrop,outputAspect} from './cameraFrameGeometry';
 import {createVideoFramePacer,videoCanvasFilter} from './videoFramePacer';
+import {canCacheTimemarkLayer,createVideoRenderStats} from './videoRenderDiagnostics';
 
 type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number};
 
@@ -44,12 +45,29 @@ export async function createStampedVideoCapture(
  const fps=Math.min(30,Math.max(15,desiredFps));
  const shouldDraw=createVideoFramePacer(fps);
  const frameFilter=videoCanvasFilter(brightness,colorFilter);
+ // Keep the approved renderer and exact output dimensions. A full-size alpha
+ // layer costs roughly 8 MiB at 1080p; never allocate one for larger rasters.
+ let layer:HTMLCanvasElement|null=null,layerCtx:CanvasRenderingContext2D|null=null;
+ let layerKey:string|null=null;
+ if(canCacheTimemarkLayer(config.templateId,canvas.width,canvas.height,photoCode,config.autoTime,config.dateTimeIso)){
+   try{
+     layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;
+     layerCtx=layer.getContext('2d',{alpha:true});
+     if(!layerCtx){layer.width=0;layer.height=0;layer=null;}
+   }catch{layer=null;layerCtx=null;}
+ }
+ const releaseLayer=()=>{
+   if(layer){layer.width=0;layer.height=0;}
+   layer=null;layerCtx=null;layerKey=null;
+ };
+ const stats=createVideoRenderStats(fps);
  let active=true,frameId=0;
  const frame=(now:number)=>{
   if(!active)return;
   frameId=window.requestAnimationFrame(frame);
   if(video.readyState<2||!video.videoWidth||!video.videoHeight)return;
   if(!shouldDraw(now))return;
+  const renderStart=performance.now();
   const rawWidth=video.videoWidth,rawHeight=video.videoHeight;
   // Re-evaluate sensor angle every frame. If device rotates mid-recording,
   // keep a fixed encoder canvas and CENTER CROP rather than stretching video.
@@ -70,14 +88,41 @@ export async function createStampedVideoCapture(
   ctx.restore();
   if(config.templateId!=='none'){
     const timestamp=config.autoTime?{...config,dateTimeIso:toLocalTime(new Date())}:config;
-    drawConfiguredStamp(ctx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
+    if(layer&&layerCtx){
+      try{
+        // A single recording has a fixed stamp configuration, dimensions,
+        // orientation and serial. Refresh automatic date/time each second.
+        const key=timestamp.dateTimeIso;
+        if(layerKey!==key){
+          layerCtx.clearRect(0,0,layer.width,layer.height);
+          drawConfiguredStamp(layerCtx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
+          layerKey=key;stats.stampRasterized();
+        }
+        ctx.drawImage(layer,0,0);
+      }catch{
+        releaseLayer();
+        drawConfiguredStamp(ctx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
+        stats.stampRasterized();
+      }
+    }else{
+      drawConfiguredStamp(ctx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
+      stats.stampRasterized();
+    }
   }
+  stats.frame(now,performance.now()-renderStart);
  };
  const stream=canvas.captureStream(fps);
  frame(performance.now());
  return {stream,width:canvas.width,height:canvas.height,stop:()=>{
+  if(!active)return;
   active=false;window.cancelAnimationFrame(frameId);
+  releaseLayer();
   stream.getTracks().forEach(track=>track.stop());
+  // Canvas-side timing only (includes any recorder pause). Never report
+  // this as encoded FPS or actual dropped frames. No personal metadata.
+  console.info('HNL_VIDEO_RENDER_DIAGNOSTICS',JSON.stringify({
+    width:canvas.width,height:canvas.height,...stats.summary()
+  }));
  }};
 }
 function toLocalTime(date:Date):string{
