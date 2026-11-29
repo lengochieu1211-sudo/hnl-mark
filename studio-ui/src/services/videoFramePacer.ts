@@ -16,3 +16,24 @@ export function videoCanvasFilter(brightness:number,colorFilter:string){
  if(brightness===1&&neutral)return 'none';
  return `brightness(${brightness})${neutral?'':' '+colorFilter}`;
 }
+
+/** Source timestamps (seconds) are independent of display refresh. Select
+ * the nearest target time slot, never replay missed slots or duplicate frames. */
+export function createCameraFramePacer(fps:number){
+ const rate=Math.min(30,Math.max(15,Number.isFinite(fps)?fps:30));
+ let origin:number|null=null,lastTime:number|null=null,lastSlot=-1;
+ return (mediaTime:number)=>{
+  if(!Number.isFinite(mediaTime)||mediaTime<0)return false;
+  if(lastTime!==null&&mediaTime===lastTime)return false;
+  if(origin===null||(lastTime!==null&&mediaTime<lastTime)){origin=mediaTime;lastSlot=-1;}
+  lastTime=mediaTime;
+  const slot=Math.floor((mediaTime-origin)*rate+.5+1e-7);
+  if(slot<=lastSlot)return false;
+  lastSlot=slot;return true;
+ };
+}
+/** The opaque, unfiltered camera frame already covers the complete canvas.
+ * Keep the original black fill in every other geometry/filter case. */
+export function canSkipVideoBackground(rawW:number,rawH:number,outputW:number,outputH:number,turn:number,zoom:number,filter:string){
+ return turn===0&&zoom===1&&filter==='none'&&rawW===outputW&&rawH===outputH&&rawW>0&&rawH>0;
+}

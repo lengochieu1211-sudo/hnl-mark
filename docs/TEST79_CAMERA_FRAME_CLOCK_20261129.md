@@ -1,0 +1,4 @@
+# TEST79 - camera-driven video composition
+Baseline e8c4d61400341b618edab2157e6a276dccf8f56c, TEST78 static/APK/emulator/source PASS. User reports 1080p and higher still stutter. Cause not yet isolated on physical device.
+Prefer requestVideoFrameCallback with source media timestamps and nearest-slot pacing; rAF fallback if unavailable or registration throws. No double loop. Keep captureStream(fps), MediaRecorder, audio, orientation, stamp renderer, dimensions, filter, bitrates and storage unchanged. Skip black fill only for exact-size unrotated neutral 1x frames. No native GPU/encoder claim. No 4K support assumption or silent downgrade.
+Separate .trial2579 package. Regression for source cadence 24/30/60, repeated timestamps, jumps, restart and fill eligibility. Actual callback delivery, encoded FPS, stamp parity, A/V sync and thermal performance require phone testing. No MAIN merge or PROD deployment.

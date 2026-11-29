@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createVideoFramePacer,videoCanvasFilter} from '../studio-ui/src/services/videoFramePacer.ts';
+import {createVideoFramePacer,createCameraFramePacer,canSkipVideoBackground,videoCanvasFilter} from '../studio-ui/src/services/videoFramePacer.ts';
 for(const hz of [60,90,120])for(const fps of [24,30]){
  const pace=createVideoFramePacer(fps);let drawn=0;
  for(let i=0;i<hz*10;i++)if(pace(i*1000/hz))drawn++;
@@ -13,3 +13,21 @@ assert.equal(videoCanvasFilter(1,'none'),'none');
 assert.equal(videoCanvasFilter(.8,'none'),'brightness(0.8)');
 assert.equal(videoCanvasFilter(1,'saturate(125%)'),'brightness(1) saturate(125%)');
 console.log('PASS TEST76: fixed deadline pacing, no catch-up burst, neutral canvas filter bypass');
+
+for(const source of [24,30,60])for(const target of [24,30]){
+ const next=createCameraFramePacer(target);let drawn=0;
+ for(let i=0;i<source*10;i++)if(next(i/source))drawn++;
+ assert.ok(Math.abs(drawn-Math.min(source,target)*10)<=1,`${source} source -> ${target} output: ${drawn}`);
+}
+const sourcePace=createCameraFramePacer(30);
+assert.equal(sourcePace(0),true);assert.equal(sourcePace(0),false);
+assert.equal(sourcePace(1),true);assert.equal(sourcePace(1),false);
+assert.equal(sourcePace(NaN),false);assert.equal(sourcePace(1.033),true);
+assert.equal(sourcePace(0),true); // restarted media timeline
+assert.equal(canSkipVideoBackground(1920,1080,1920,1080,0,1,'none'),true);
+assert.equal(canSkipVideoBackground(3840,2160,3840,2160,0,1,'none'),true);
+assert.equal(canSkipVideoBackground(1920,1080,1080,1920,90,1,'none'),false);
+assert.equal(canSkipVideoBackground(1920,1080,1920,1080,0,2,'none'),false);
+assert.equal(canSkipVideoBackground(1920,1080,1920,1080,0,1,'brightness(1.2)'),false);
+assert.equal(canSkipVideoBackground(1920,1080,1440,1080,0,1,'none'),false);
+console.log('PASS TEST79: camera timestamp pacing, duplicate suppression, safe background bypass');

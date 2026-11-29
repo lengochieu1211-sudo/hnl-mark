@@ -7,7 +7,7 @@ import {loadWatermarkLogo} from './watermarkLogo';
 import {drawConfiguredStamp,isRenderableStamp} from './stampRenderer';
 import {capturedPhotoTurn,orientedFrameSize} from './capturedPhotoOrientation';
 import {cameraCenterCrop,outputAspect} from './cameraFrameGeometry';
-import {createVideoFramePacer,videoCanvasFilter} from './videoFramePacer';
+import {createVideoFramePacer,createCameraFramePacer,canSkipVideoBackground,videoCanvasFilter} from './videoFramePacer';
 import {canCacheTimemarkLayer,createVideoRenderStats,videoInputSnapshot,videoPreviewDelta} from './videoRenderDiagnostics';
 
 type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number};
@@ -44,6 +44,7 @@ export async function createStampedVideoCapture(
  const logo=await loadWatermarkLogo(config);
  const fps=Math.min(30,Math.max(15,desiredFps));
  const shouldDraw=createVideoFramePacer(fps);
+ const shouldDrawCamera=createCameraFramePacer(fps);
  const frameFilter=videoCanvasFilter(brightness,colorFilter);
  // Keep the approved renderer and exact output dimensions. A full-size alpha
  // layer costs roughly 8 MiB at 1080p; never allocate one for larger rasters.
@@ -70,11 +71,24 @@ export async function createStampedVideoCapture(
  };
  const inputStart=readInput();
  let active=true,frameId=0;
- const frame=(now:number)=>{
+ // Prefer new decoded camera frames. Older WebViews retain the proven rAF
+ // scheduler; do not add a second concurrent loop or force a lower resolution.
+ let cameraClock=typeof video.requestVideoFrameCallback==='function'&&typeof video.cancelVideoFrameCallback==='function';
+ let pendingCamera=false;
+ const schedule=()=>{
+  if(cameraClock){
+   try{
+    frameId=video.requestVideoFrameCallback((now,metadata)=>frame(now,metadata.mediaTime));
+    pendingCamera=true;return;
+   }catch{cameraClock=false;}
+  }
+  pendingCamera=false;frameId=window.requestAnimationFrame(frame);
+ };
+ const frame=(now:number,mediaTime?:number)=>{
   if(!active)return;
-  frameId=window.requestAnimationFrame(frame);
+  schedule();
   if(video.readyState<2||!video.videoWidth||!video.videoHeight)return;
-  if(!shouldDraw(now))return;
+  if(mediaTime===undefined?!shouldDraw(now):!shouldDrawCamera(mediaTime))return;
   const renderStart=performance.now();
   const rawWidth=video.videoWidth,rawHeight=video.videoHeight;
   // Re-evaluate sensor angle every frame. If device rotates mid-recording,
@@ -84,7 +98,9 @@ export async function createStampedVideoCapture(
   const fillScale=Math.max(canvas.width/oriented.width,canvas.height/oriented.height);
   const cropZoom=Math.max(1,Math.min(5,zoom));
   ctx.save();
-  ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);
+  if(!canSkipVideoBackground(rawWidth,rawHeight,canvas.width,canvas.height,turn,cropZoom,frameFilter)){
+   ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);
+  }
   ctx.translate(canvas.width/2,canvas.height/2);
   ctx.scale(fillScale,fillScale);
   ctx.rotate(turn*Math.PI/180);
@@ -123,14 +139,16 @@ export async function createStampedVideoCapture(
  frame(performance.now());
  return {stream,width:canvas.width,height:canvas.height,stop:()=>{
   if(!active)return;
-  active=false;window.cancelAnimationFrame(frameId);
+  active=false;
+  if(pendingCamera){try{video.cancelVideoFrameCallback(frameId);}catch{/* already stopped */}}
+  else window.cancelAnimationFrame(frameId);
   const inputEnd=readInput();
   releaseLayer();
   stream.getTracks().forEach(track=>track.stop());
   // Canvas-side timing only (includes any recorder pause). Never report
   // this as encoded FPS or actual dropped frames. No personal metadata.
   console.info('HNL_VIDEO_RENDER_DIAGNOSTICS',JSON.stringify({
-    width:canvas.width,height:canvas.height,...stats.summary(),inputStart,inputEnd,
+    width:canvas.width,height:canvas.height,scheduler:cameraClock?'camera-frame':'animation-frame',...stats.summary(),inputStart,inputEnd,
     ...videoPreviewDelta(inputStart,inputEnd)
   }));
  }};
