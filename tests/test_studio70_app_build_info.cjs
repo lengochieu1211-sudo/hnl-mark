@@ -14,5 +14,5 @@ assert.ok(ui.includes('<details')&&ui.includes('Đây là giờ đóng gói'));
 assert.match(gradle,/applicationIdSuffix '\.trial\d+'/);
 assert.match(gradle,/HNLMark STUDIO \d+/);
 assert.match(gradle,/applicationId 'vn.hnl.xaydung.hnlmark'/);
-assert.match(gradle,/versionCode 2547/);
+assert.match(gradle,/versionCode 2548/);
 console.log('PASS TEST70: app version/immutable build timestamp/HEAD visible, isolated Android TEST suffix');

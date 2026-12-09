@@ -9,7 +9,7 @@ android {
         applicationId 'vn.hnl.xaydung.hnlmark'
         minSdk 29
         targetSdk 35
-        versionCode 2547
+        versionCode 2548
         versionName '2.5.47'
     }
     buildTypes {
@@ -18,8 +18,8 @@ android {
             versionNameSuffix '-studio-test'
             // Parallel installation: NEVER uninstall a previous HNLMark
             // while its offline photo library has not been ZIP-backed up.
-            applicationIdSuffix '.trial2583'
-            resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 83'
+            applicationIdSuffix '.trial2584'
+            resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 84'
         }
         release {
             resValue 'string', 'hnlmark_application_name', 'HNL Mark'
