@@ -1,0 +1,5 @@
+# TEST78 — Video input/output instrumentation (DEV only)
+Baseline: f865375176d872cd21525bc442685f22938b7273 (TEST77, CI 4/4 PASS). Main unchanged.
+User sample 1000105539.mp4: 1440x1080 H.264 Baseline, 167 frames, avg_frame_rate 12.04, max PTS gap 1.116934 s, 25 gaps >100 ms; AAC mono 48 kHz; audio ends 0.747454 s after video. Source app build not confirmed. Not proof of causal bottleneck or perceptual A/V sync.
+Changes: snapshot camera track dimensions/negotiated FPS and preview counters at start/stop; report MediaRecorder reported bitrates and approximate container byte rate with active elapsed time. No per-frame readback, no device IDs, no content. Preview counters are not camera sensor drop counts. Preserve TEST77 cache, Timemark renderer, mic, canvas orientation, settings, codec, bitrate policy and storage. Separate .trial2578 debug install.
+No new performance improvement claimed. Compare TEST77 and TEST78 files and logs, then choose an optimization. Do not infer runtime PASS from CI. No production deployment, no unsigned release requirement for debug.

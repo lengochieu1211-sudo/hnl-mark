@@ -26,6 +26,9 @@ import {hnlBuildInfo, hnlBuildTimeVi} from '../../services/buildInfo';
 interface StampsAndSettingsScreenProps {
   activeMedia: MediaItem;
   config: WatermarkConfig;
+  cameraConfig: WatermarkConfig;
+  cameraPreview: MediaItem;
+  onChangeCameraConfig: (patch: Partial<WatermarkConfig>) => void;
   initialSubTab?: 'templates' | 'customize' | 'editor';
   onChangeConfig: (patch: Partial<WatermarkConfig>) => void;
   onUpdateEdits: (mediaId: string, nextEdits: ImageEdits) => void;
@@ -34,13 +37,22 @@ interface StampsAndSettingsScreenProps {
 const COLOR_SWATCHES = ['#E2B74B', '#F8FAFC', '#38BDF8', '#34D399', '#FB923C', '#0E2444'];
 
 export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = ({
-  activeMedia,
-  config,
+  activeMedia: selectedMedia,
+  config: selectedConfig,
+  cameraConfig,
+  cameraPreview,
   initialSubTab = 'templates',
-  onChangeConfig,
+  onChangeConfig: onChangeSelectedConfig,
+  onChangeCameraConfig,
   onUpdateEdits,
 }) => {
   const [subTab, setSubTab] = useState<'templates' | 'customize' | 'editor'>(initialSubTab);
+  const [stampTarget,setStampTarget]=useState<'camera'|'media'>(initialSubTab==='editor'?'media':'camera');
+  const isCameraTarget=subTab!=='editor'&&stampTarget==='camera';
+  // Camera preview has no historical captureWatermark or per-media override.
+  const activeMedia=isCameraTarget?cameraPreview:selectedMedia;
+  const config=isCameraTarget?cameraConfig:selectedConfig;
+  const onChangeConfig=isCameraTarget?onChangeCameraConfig:onChangeSelectedConfig;
   const [templateFilter, setTemplateFilter] = useState<'all' | TemplateCatalogCategory>('all');
   const [openAccordion, setOpenAccordion] = useState<string>('datetime');
   const [logoBusy,setLogoBusy]=useState(false);
@@ -167,6 +179,15 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
         </span>
       </div>
 
+      <div className="space-y-1.5" aria-label="Phạm vi áp dụng dấu">
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#0B1424] p-1">
+          <button type="button" aria-pressed={isCameraTarget} onClick={()=>setStampTarget('camera')}
+            className={`min-h-9 rounded-lg px-2 text-xs font-semibold ${isCameraTarget?'bg-[#E2B74B] text-[#060B14]':'text-[#CBD5E1]'}`}>Dấu cho camera</button>
+          <button type="button" aria-pressed={!isCameraTarget} disabled={selectedMedia.id==='no-media'} onClick={()=>setStampTarget('media')}
+            className={`min-h-9 rounded-lg px-2 text-xs font-semibold disabled:opacity-40 ${!isCameraTarget?'bg-[#E2B74B] text-[#060B14]':'text-[#CBD5E1]'}`}>Ảnh/video đã lưu</button>
+        </div>
+        <p className="text-[11px] text-[#94A3B8]">{isCameraTarget?'Áp dụng cho lần chụp/quay tiếp theo. Xem trước trên ảnh minh họa; không sửa tệp đã lưu.':selectedMedia.kind==='video'&&selectedMedia.isStamped&&!selectedMedia.stampedBlob?'Video đã chèn dấu trực tiếp. Chọn Dấu cho camera để đổi mẫu lần quay tiếp theo.':config.perPhotoOverrideEnabled?'Chỉnh riêng tệp đang chọn.':'Chỉnh tệp đang chọn và cấu hình chung theo chế độ hiện tại.'}</p>
+      </div>
       {/* Live Preview Banner (Updates immediately on template/setting changes) */}
       <div className="relative h-44 sm:h-52 w-full rounded-2xl overflow-hidden bg-[#04070E] border border-white/[0.09]">
         {activeMedia.kind==='photo'?<PhotoPreview media={activeMedia} config={effectiveConfig}/>:<VideoStampPreview media={activeMedia} config={effectiveConfig}/>}

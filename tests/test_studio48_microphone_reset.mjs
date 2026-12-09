@@ -40,5 +40,8 @@ const gradle=readFileSync(new URL('../android/app/build.gradle',import.meta.url)
 assert.match(ui,/Khôi phục mặc định tùy chỉnh dấu/);
 assert.match(ui,/buildStampDetailResetPatch\(DEFAULT_WATERMARK_CONFIG,activeTemplate\.accentHex\)/);
 assert.match(ui,/activeMedia\.kind==='video'&&!!activeMedia\.isStamped&&!activeMedia\.stampedBlob/);
-assert.match(gradle,/applicationIdSuffix '\.trial2570'/);
+const debugId=gradle.match(/applicationIdSuffix '\.trial(\d+)'/);
+assert.ok(debugId&&Number(debugId[1])>=2547,'Isolated debug package required');
+assert.match(gradle,/applicationId 'vn\.hnl\.xaydung\.hnlmark'/);
+assert.ok(gradle.includes("'hnlmark_application_name', 'HNLMark STUDIO "+(Number(debugId[1])%100)+"'"),'Debug label must match package');
 console.log('PASS TEST48: muted microphone recovery, safe visual-only reset, standalone APK package');

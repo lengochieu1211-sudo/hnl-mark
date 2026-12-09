@@ -11,7 +11,10 @@ import {
   RotateCw,
   Share2,
   SlidersHorizontal,
+  Palette,
   X,
+  Zap,
+  ZapOff,
 } from 'lucide-react';
 import {
   AspectRatioMode,
@@ -30,6 +33,10 @@ import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import { setAndroidCameraActive } from '../../services/deviceBridge';
 import { createStampedVideoCapture } from '../../services/stampedVideoCapture';
+import {supportsCameraTorch,flashNeedsLight,sampleCameraLuma,setCameraTorch,type CameraFlashMode} from '../../services/cameraFlash';
+import {recordingOutputEstimate} from '../../services/videoRenderDiagnostics';
+import {PHOTO_FILTERS,photoFilterCss,HD_CONTROLS,resolvePhotoEnhance} from '../../services/smartErase';
+import {startLivePhotoEnhance,type LiveHDSettings} from '../../services/livePhotoEnhance';
 import {createTimemarkCode} from '../../services/timemarkRenderer';
 import {captureStampCode} from '../../services/timemarkSerial';
 import {isRenderableStamp} from '../../services/stampRenderer';
@@ -76,6 +83,11 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 }) => {
   const [mode, setMode] = useState<CameraMode>('photo');
   const [lens, setLens] = useState<CameraLens>('rear');
+  const [photoFlashMode,setPhotoFlashMode]=useState<CameraFlashMode>('off');
+  const [videoFlashMode,setVideoFlashMode]=useState<CameraFlashMode>('off');
+  const flashMode=mode==='photo'?photoFlashMode:videoFlashMode;
+  const [torchSupported,setTorchSupported]=useState(false);
+  const flashTrackRef=useRef<MediaStreamTrack|null>(null);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [burstMode, setBurstMode] = useState<boolean>(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>(watermarkConfig.defaultAspectRatio || '4:3');
@@ -100,10 +112,21 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const pausedAtRef = useRef(0);
   const pausedTotalRef = useRef(0);
   const [isPaused,setIsPaused] = useState(false);
-  const stampedCaptureRef = useRef<{stop:()=>void}|null>(null);
+  const stampedCaptureRef = useRef<Awaited<ReturnType<typeof createStampedVideoCapture>>|null>(null);
   const [isFinalizing, setIsFinalizing] = useState<boolean>(false);
   const [recordSeconds, setRecordSeconds] = useState<number>(0);
   const [showVideoQualityPopup, setShowVideoQualityPopup] = useState<boolean>(false);
+  const [showPhotoQualityPopup, setShowPhotoQualityPopup] = useState(false);
+  const [showCameraFilters,setShowCameraFilters]=useState(false);
+  const [filterThumbnail,setFilterThumbnail]=useState('');
+  const cameraFilterId=watermarkConfig.cameraPhotoFilter||'original';
+  const cameraFilterStrength=watermarkConfig.cameraFilterStrength??100;
+  const cameraFilterEdits={photoFilter:cameraFilterId,filterStrength:cameraFilterStrength,enhance:watermarkConfig.cameraEnhance,enhanceVersion:2 as const};
+  const cameraColorFilter=photoFilterCss({...DEFAULT_IMAGE_EDITS,...cameraFilterEdits});
+  const cameraHDActive=Object.values(resolvePhotoEnhance(cameraFilterEdits)).some(v=>v>0);
+  const cameraFilterActive=(cameraFilterId!=='original'&&cameraFilterStrength>0)||(mode==='photo'&&cameraHDActive);
+  const photoResolution:VideoResolution=watermarkConfig.photoResolution==='4K'||watermarkConfig.photoResolution==='720p'?watermarkConfig.photoResolution:'1080p';
+  const photoJpegQuality=Number.isFinite(watermarkConfig.jpegQuality)?Math.min(100,Math.max(70,watermarkConfig.jpegQuality)):95;
   const [videoSettings, setVideoSettings] = useState<VideoSettings>({
     resolution: '1080p',
     fps: 30,
@@ -129,12 +152,47 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
   const previewRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<HTMLVideoElement|null>(null);
+  const liveHDRef=useRef<HTMLCanvasElement|null>(null);
+  const [liveHDUnavailable,setLiveHDUnavailable]=useState(false);
+  const [cameraEffectTab,setCameraEffectTab]=useState<'color'|'beauty'|'hd'>('color');
   const streamRef = useRef<MediaStream|null>(null);
   const audioStreamRef = useRef<MediaStream|null>(null);
   const recorderRef = useRef<MediaRecorder|null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const [cameraError,setCameraError] = useState<string>('');
   const [cameraReady,setCameraReady] = useState(false);
+  const captureBusy=isPhotoCapturing||isRecordingStarting||isFinalizing;
+  const cameraControlsLocked=captureBusy||isRecording;
+  useEffect(()=>{stampedCaptureRef.current?.updateView(zoomLevel,exposureFactor);},[zoomLevel,exposureFactor]);
+  const liveHDSettings=useRef<LiveHDSettings>({edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel});
+  liveHDSettings.current={edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel};
+  // Use the same six-control pixel algorithm as still export, at bounded preview resolution.
+  // Do not touch the recording stream, raw capture, stamp, or device camera constraints.
+  useEffect(()=>{
+    setLiveHDUnavailable(false);
+    const canvas=liveHDRef.current,live=liveRef.current;
+    if(!canvas||!live||!cameraReady||mode!=='photo'||!cameraHDActive||isPhotoCapturing)return;
+    return startLivePhotoEnhance(live,canvas,()=>liveHDSettings.current,()=>setLiveHDUnavailable(true));
+  },[cameraReady,mode,cameraHDActive,lens,isPhotoCapturing]);
+  // Capture one tiny, unfiltered camera frame for all filter swatches. No extra stream.
+  useEffect(()=>{
+    if(!showCameraFilters||!cameraReady||cameraControlsLocked){setFilterThumbnail('');return;}
+    const refresh=()=>{
+      const live=liveRef.current;if(!live||live.readyState<2||!live.videoWidth||!live.videoHeight)return;
+      try{
+        const canvas=document.createElement('canvas');canvas.width=120;canvas.height=90;
+        const ctx=canvas.getContext('2d');if(!ctx)return;
+        const scale=Math.min(live.videoWidth/120,live.videoHeight/90);
+        const w=120*scale,h=90*scale;
+        if(lens==='front'){ctx.translate(120,0);ctx.scale(-1,1);}
+        ctx.filter=`brightness(${exposureFactor})`;
+        ctx.drawImage(live,(live.videoWidth-w)/2,(live.videoHeight-h)/2,w,h,0,0,120,90);
+        setFilterThumbnail(canvas.toDataURL('image/jpeg',.76));
+      }catch{setFilterThumbnail('');}
+    };
+    refresh();const timer=window.setInterval(refresh,1200);
+    return ()=>{window.clearInterval(timer);};
+  },[showCameraFilters,cameraReady,lens,exposureFactor,cameraControlsLocked]);
   const [cameraRetryKey,setCameraRetryKey] = useState(0);
   const [audioUnavailable,setAudioUnavailable] = useState(false);
   const [allowSilentRecording,setAllowSilentRecording]=useState(false);
@@ -160,11 +218,11 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     return ()=>window.removeEventListener('hnl-studio:orientation',changed);
   },[]);
   useEffect(()=>{
-    let closed=false;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);
+    let closed=false;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);setTorchSupported(false);
     const start=async()=>{
       try{
         if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera WebView không khả dụng trên thiết bị này.');
-        const video=cameraVideoConstraints(lens,videoSettings);
+        const video=cameraVideoConstraints(lens,mode==='photo'?{...videoSettings,resolution:photoResolution,fps:30}:videoSettings);
         // Open camera independently from the microphone. A failed Android audio source
         // must never take away the camera preview or make VIDEO mode a black screen.
         // VIDEO: ask Android for camera + microphone together, not two WebView
@@ -185,6 +243,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           setAudioIssue(track?.muted?'Micro đang bị Android tắt hoặc tạm ngắt nguồn âm thanh.':opened.microphoneError?describeMicFailure(opened.microphoneError):'');
         }else{setMicrophoneReady(false);setAudioIssue('');}
         if(liveRef.current){liveRef.current.srcObject=stream;await liveRef.current.play().catch(()=>{});}
+        if(closed)return;
+        setTorchSupported(supportsCameraTorch(stream.getVideoTracks()[0]));
         setCameraReady(true);setAndroidCameraActive(true);
       }catch(e){if(!closed)setCameraError(e instanceof Error?e.message:String(e));}
     };
@@ -196,7 +256,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       setAndroidCameraActive(false);
     };
     // Resolution change requires reopening camera; never modify a stream in use for recording.
-  },[lens,mode,videoSettings.resolution,videoSettings.fps,cameraRetryKey]);
+  },[lens,mode,mode==='photo'?photoResolution:videoSettings.resolution,mode==='photo'?30:videoSettings.fps,cameraRetryKey]);
 
 
   // GPS is prefetched ONLY when the user opted in. It must never delay the shutter.
@@ -214,8 +274,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   },[watermarkConfig.locationSource]);
 
   // A hardware Back/close during recording or commit must not silently lose video.
-  useEffect(()=>{(window as any).__hnlStudioRecording=isRecording||isRecordingStarting||isFinalizing;
-    return ()=>{(window as any).__hnlStudioRecording=false};},[isRecording,isRecordingStarting,isFinalizing]);
+  useEffect(()=>{(window as any).__hnlStudioRecording=isRecording||isRecordingStarting||isFinalizing||isPhotoCapturing;
+    return ()=>{(window as any).__hnlStudioRecording=false};},[isRecording,isRecordingStarting,isFinalizing,isPhotoCapturing]);
   // Stop and preserve what was recorded when the app becomes hidden/locked.
   useEffect(()=>{const hide=()=>{if(document.hidden&&recorderRef.current&&recorderRef.current.state!=='inactive')recorderRef.current.stop();};
     document.addEventListener('visibilitychange',hide);
@@ -237,6 +297,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   };
 
   const triggerZoomUpdate = (nextZoom: number) => {
+    if(captureBusy)return;
     const clamped = Math.min(5, Math.max(1, Number(nextZoom.toFixed(2))));
     setZoomLevel(clamped);
     setShowZoomBadge(true);
@@ -281,8 +342,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   // Tap-to-meter and focus: request actual track constraints when provided by WebView.
   // Software metering is used only as a labeled fallback; it affects previews AND exports.
   const handlePreviewTap = async (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!previewRef.current || !liveRef.current) return;
-    if (showVideoQualityPopup) { setShowVideoQualityPopup(false); return; }
+    if (captureBusy||!previewRef.current || !liveRef.current) return;
+    if (showVideoQualityPopup || showPhotoQualityPopup || showCameraFilters) { setShowVideoQualityPopup(false); setShowPhotoQualityPopup(false); setShowCameraFilters(false); return; }
     if(pinchStartDistRef.current)return;
     const rect=previewRef.current.getBoundingClientRect();
     const x=Math.min(.90,Math.max(.10,(e.clientX-rect.left)/rect.width));
@@ -326,14 +387,15 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     const recorder=recorderRef.current;
     if(!recorder || !isRecording)return;
     if(recorder.state==='recording' && typeof recorder.pause==='function'){
-      try{recorder.pause();pausedAtRef.current=Date.now();setIsPaused(true);}catch(e){triggerTransientToast('Không thể tạm dừng: '+String(e));}
+      try{recorder.pause();stampedCaptureRef.current?.setPaused(true);pausedAtRef.current=Date.now();setIsPaused(true);}catch(e){triggerTransientToast('Không thể tạm dừng: '+String(e));}
     }else if(recorder.state==='paused' && typeof recorder.resume==='function'){
-      try{recorder.resume();pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;setIsPaused(false);}
+      try{recorder.resume();stampedCaptureRef.current?.setPaused(false);pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;setIsPaused(false);}
       catch(e){triggerTransientToast('Không thể quay tiếp: '+String(e));}
     }
   };
 
   const handleCycleOrientation = () => {
+    if(cameraControlsLocked)return;
     const idx = ORIENTATION_CYCLE.indexOf(orientationDeg);
     const next = ORIENTATION_CYCLE[(idx + 1) % ORIENTATION_CYCLE.length];
     stampOrientationRef.current=next;setOrientationDeg(next);
@@ -342,6 +404,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   };
 
   const handleCycleAspect = () => {
+    if(cameraControlsLocked)return;
     const idx = ASPECT_CYCLE.indexOf(aspectRatio);
     const next = ASPECT_CYCLE[(idx + 1) % ASPECT_CYCLE.length];
     setAspectRatio(next);
@@ -350,15 +413,35 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const activeSceneUrl =
     lens === 'rear' ? DEMO_IMAGES.rearConstruction : DEMO_IMAGES.frontEngineer;
 
+  const releaseFlash=async()=>{
+    const track=flashTrackRef.current;flashTrackRef.current=null;
+    if(track&&(track.readyState!=='live'||!await setCameraTorch(track,false))){
+      // A rejected off constraint must not leave an illuminated camera running.
+      track.stop();if(streamRef.current?.getVideoTracks().includes(track))setCameraRetryKey(k=>k+1);
+    }
+  };
+  const prepareFlash=async(live:HTMLVideoElement,track?:MediaStreamTrack)=>{
+    if(flashMode==='off')return;
+    if(!supportsCameraTorch(track)||!track){if(flashMode==='on')triggerTransientToast('Camera không hỗ trợ điều khiển đèn LED.');return;}
+    const luma=flashMode==='auto'?sampleCameraLuma(live):null;
+    if(!flashNeedsLight(flashMode,luma))return;
+    flashTrackRef.current=track;
+    if(!await setCameraTorch(track,true)){
+      await releaseFlash();triggerTransientToast('Không xác nhận được đèn LED; tiếp tục nếu camera sẵn sàng.');return;
+    }
+    await new Promise(resolve=>window.setTimeout(resolve,250));
+  };
   const handleShutterPress = async () => {
     const live=liveRef.current;
     if(!cameraReady||!live||live.readyState<2){triggerTransientToast('Camera chưa sẵn sàng; kiểm tra quyền truy cập.');return;}
     if(mode==='photo'){
       if(photoCaptureLock.current)return;
-      photoCaptureLock.current=true;setIsPhotoCapturing(true);
+      photoCaptureLock.current=true;setIsPhotoCapturing(true);setShowPhotoQualityPopup(false);setShowCameraFilters(false);
       try{
       const count=burstMode?3:1;
-      // No await here: capture the actual frame when the shutter was pressed.
+      if(flashMode!=='off')await prepareFlash(live,streamRef.current?.getVideoTracks()[0]);
+      // With flash off, capture the actual frame without waiting for a lamp.
+      if(!streamRef.current?.getVideoTracks().some(t=>t.readyState==='live'))throw Error('Camera đã ngắt; vui lòng thử lại.');
       const fix=latestGpsRef.current;
       const shotGps=watermarkConfig.locationSource==='device'&&fix&&Date.now()-fix.timestamp<30000?fix.coordinates:undefined;
       // A GPS-resolved address belongs to the same place, never to a new fix
@@ -375,33 +458,35 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         ctx.filter=`brightness(${exposureFactor})`;
         ctx.drawImage(live,(canvas.width-w)/2,(canvas.height-h)/2,w,h,0,0,canvas.width,canvas.height);
         ctx.filter='none';
+        if(i===count-1&&flashTrackRef.current)await releaseFlash();
         // The preview watermark already rotates correctly. Rotate the actual
         // image pixels when the camera track raster has the wrong portrait/
         // landscape shape for the physical handset. No EXIF-only workaround.
         const quarter=isAndroidApk()?capturedPhotoTurn(canvas.width,canvas.height,
           physicalPhotoAngleRef.current,autoStampOrientationRef.current):0;
         const output=cropCapturedCanvas(orientCapturedCanvas(canvas,quarter),aspectRatio);
-        const blob=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(Error('Không xuất được ảnh')),'image/jpeg',.95));
-        const at=new Date();const item:MediaItem={id:`cam-${Date.now()}-${i}-${Math.random().toString(36).slice(2,7)}`,
+        const blob=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(Error('Không xuất được ảnh')),'image/jpeg',photoJpegQuality/100));
+        const timemarkCode=i===0?previewCode:createTimemarkCode();
+        const at=new Date();const item:MediaItem={timemarkCode,id:`cam-${Date.now()}-${i}-${Math.random().toString(36).slice(2,7)}`,
           title:`Ảnh HNL ${at.toLocaleString('vi-VN')}`,kind:'photo',origin:'newly-picked',url:URL.createObjectURL(blob),rawBlob:blob,
           createdAt:at.toISOString(),resolutionLabel:`${output.width} × ${output.height}`,
           sizeLabel:`${(blob.size/1048576).toFixed(1)} MB`,location:shotAddress,
           coordinates:watermarkConfig.locationSource==='device'?(shotGps||''):watermarkConfig.locationSource==='manual'?watermarkConfig.coordinates:'',photoCode:i===0?capturePreviewCode:captureStampCode(
             watermarkConfig.templateId,watermarkConfig.showPhotoCode,
-            watermarkConfig.photoCodePrefix,watermarkConfig.photoCodeSeq+i,createTimemarkCode()),
+            watermarkConfig.photoCodePrefix,watermarkConfig.photoCodeSeq+i,timemarkCode),
           customNote:watermarkConfig.customNote,templateId:watermarkConfig.templateId,
-          orientationDeg:0, captureWatermark:mediaWatermarkConfig({...watermarkConfig,photoCodeSeq:watermarkConfig.photoCodeSeq+i,dateTimeIso:at.toISOString(),autoTime:false,locationText:shotAddress,coordinates:watermarkConfig.locationSource==='device'?(shotGps||''):watermarkConfig.coordinates},{location:shotAddress,coordinates:shotGps||''}),edits:{...DEFAULT_IMAGE_EDITS}};
+          orientationDeg:0, captureWatermark:mediaWatermarkConfig({...watermarkConfig,photoCodeSeq:watermarkConfig.photoCodeSeq+i,dateTimeIso:at.toISOString(),autoTime:false,locationText:shotAddress,coordinates:watermarkConfig.locationSource==='device'?(shotGps||''):watermarkConfig.coordinates},{location:shotAddress,coordinates:shotGps||''}),edits:{...DEFAULT_IMAGE_EDITS,...cameraFilterEdits}};
         await onCapturePhoto(item);
         setPreviewCode(createTimemarkCode());
         if(i<count-1)await new Promise(resolve=>window.setTimeout(resolve,230));
       }
       // Quiet success: only the camera shutter flash and updated thumbnail signal a saved photo.
-      }finally{photoCaptureLock.current=false;setIsPhotoCapturing(false);}
+      }finally{if(flashTrackRef.current)await releaseFlash();photoCaptureLock.current=false;setIsPhotoCapturing(false);}
       return;
     }
     if(isFinalizing||isRecordingStarting||startPendingRef.current)return;
     if(!isRecording){
-      startPendingRef.current=true;setIsRecordingStarting(true);
+      startPendingRef.current=true;setIsRecordingStarting(true);setShowCameraFilters(false);setShowVideoQualityPopup(false);
       try{
       let stream=streamRef.current;if(!stream||!stream.active)throw Error('Camera chưa sẵn sàng');
       if(typeof MediaRecorder==='undefined')throw Error('WebView không hỗ trợ MediaRecorder');
@@ -430,13 +515,18 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       setAudioUnavailable(!hasReadyMic);
       if(hasReadyMic)setAudioIssue('');
       else if(!allowSilentRecording)throw Error('Micro không truyền âm thanh (bị hệ thống tắt/ngắt). Không tạo video câm; hãy kiểm tra công tắc quyền Micro của Android.');
+      setTorchSupported(supportsCameraTorch(stream.getVideoTracks()[0]));
+      if(flashMode!=='off')await prepareFlash(live,stream.getVideoTracks()[0]);
+      if(streamRef.current!==stream||!stream.getVideoTracks().some(t=>t.readyState==='live'))throw Error('Camera đã ngắt; vui lòng thử lại.');
       const photoCode=capturePreviewCode;
       // The export raster is normalized once at record start.
       const stampConfig={...watermarkConfig};
       const capture=await createStampedVideoCapture(live,stampConfig,
         ()=>autoStampOrientationRef.current,()=>physicalPhotoAngleRef.current,
-        photoCode,lens,zoomLevel,exposureFactor,videoSettings.fps,aspectRatio);
+        photoCode,lens,zoomLevel,exposureFactor,videoSettings.fps,aspectRatio,cameraColorFilter);
+       setShowCameraFilters(false);
       stampedCaptureRef.current=capture;
+      if(document.hidden||streamRef.current!==stream||!stream.active)throw Error('Camera không còn sẵn sàng để bắt đầu quay.');
       const activeMicrophone=isLiveMicrophone(stream)?stream:audioStreamRef.current;
       const hasAudio=hasReadyMic;
       const recStream=new MediaStream([...capture.stream.getVideoTracks(),...(hasAudio?activeMicrophone!.getAudioTracks():[])]);
@@ -461,8 +551,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       rec.ondataavailable=e=>{if(e.data?.size)chunksRef.current.push(e.data);};
       rec.onerror=()=>triggerTransientToast('Lỗi ghi video; vui lòng kiểm tra lại.');
       rec.onstop=async()=>{
+        setIsFinalizing(true);
         if(recorderRef.current===rec)recorderRef.current=null;
         stampedCaptureRef.current?.stop();stampedCaptureRef.current=null;
+        if(flashTrackRef.current)await releaseFlash();
         if(pausedAtRef.current){pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;}
         setIsPaused(false);
         audioStreamRef.current?.getTracks().forEach(t=>t.stop());audioStreamRef.current=null;
@@ -470,13 +562,21 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         const live=liveRef.current,source=streamRef.current;
         if(live&&source&&source.active){if(live.srcObject!==source)live.srcObject=source;void live.play().catch(()=>{});}
         const chunks=chunksRef.current.splice(0);const blob=new Blob(chunks,{type:rec.mimeType||type});
+        // Recorder configuration and aggregate byte rate are not measured codec bitrate.
+        // No location, serial, device ID, or user media is emitted.
+        const activeMs=Math.max(0,Date.now()-recordStartedAtRef.current-pausedTotalRef.current);
+        console.info('HNL_VIDEO_OUTPUT_DIAGNOSTICS',JSON.stringify({mimeType:rec.mimeType||type,
+          requestedFps:videoSettings.fps,requestedResolution:videoSettings.resolution,
+          width:capture.width,height:capture.height,videoBitsPerSecond:rec.videoBitsPerSecond,
+          audioBitsPerSecond:rec.audioBitsPerSecond,hasAudio,bytes:blob.size,activeMs,
+          estimatedContainerBitsPerSecond:recordingOutputEstimate(blob.size,activeMs)}));
         setIsRecording(false);
         if(!blob.size){triggerTransientToast('Không ghi được video.');setIsFinalizing(false);return;}
         const date=new Date(),item:MediaItem={id:`video-${Date.now()}`,title:`Video HNL ${date.toLocaleString('vi-VN')}`,
           kind:'video',origin:'newly-picked',rawBlob:blob,url:URL.createObjectURL(blob),createdAt:date.toISOString(),
           durationSec:Math.max(1,Math.round((Date.now()-recordStartedAtRef.current-pausedTotalRef.current)/1000)),resolutionLabel:`${capture.width} × ${capture.height} · tối đa ${Math.min(30,videoSettings.fps)} FPS`,
           sizeLabel:`${(blob.size/1048576).toFixed(1)} MB`,location:watermarkConfig.locationText,coordinates:watermarkConfig.coordinates,
-          photoCode,customNote:watermarkConfig.customNote,templateId:watermarkConfig.templateId,
+          photoCode,timemarkCode:previewCode,customNote:watermarkConfig.customNote,templateId:watermarkConfig.templateId,
           orientationDeg:0,captureWatermark:stampConfig,isStamped:isRenderableStamp(stampConfig.templateId)&&stampConfig.templateId!=='none',edits:{...DEFAULT_IMAGE_EDITS}};
         try{await onSaveVideo(item);setPreviewCode(createTimemarkCode());setLastRecordedVideo(item);setShowVideoReview(false);setIsReviewPlaying(false);}
         catch(e){triggerTransientToast('Không lưu được video gốc: '+String(e));}
@@ -485,6 +585,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       };
       rec.start(1000);pausedAtRef.current=0;pausedTotalRef.current=0;setIsPaused(false);recordStartedAtRef.current=Date.now();setRecordSeconds(0);setIsRecording(true);setShowVideoQualityPopup(false);
       }catch(e){
+        if(flashTrackRef.current)await releaseFlash();
         stampedCaptureRef.current?.stop();stampedCaptureRef.current=null;
         audioStreamRef.current?.getTracks().forEach(t=>t.stop());audioStreamRef.current=null;
         triggerTransientToast('Không khởi tạo được video: '+String(e));
@@ -625,8 +726,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (isRecording || isRecordingStarting || isFinalizing || recorderRef.current?.state==='recording') {
-              triggerTransientToast('Hãy dừng quay và chờ lưu video hoàn tất trước khi thoát.');
+            if (photoCaptureLock.current||startPendingRef.current||cameraControlsLocked||recorderRef.current?.state==='recording') {
+              triggerTransientToast('Hãy chờ chụp/quay và lưu hoàn tất trước khi thoát.');
               return;
             }
             onCloseCamera();
@@ -653,6 +754,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
           <button
             type="button"
+            disabled={cameraControlsLocked}
             onClick={handleCycleOrientation}
             className={`min-w-[44px] min-h-[44px] px-1.5 flex items-center justify-center gap-1 rounded-full transition ${
               orientationDeg !== 0
@@ -670,6 +772,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
           <button
             type="button"
+            disabled={cameraControlsLocked}
             onClick={handleCycleAspect}
             className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center rounded-full text-[#F8FAFC] hover:bg-white/10 transition text-[12px] font-mono-tabular font-medium"
             aria-label="Đổi tỷ lệ khung hình"
@@ -678,11 +781,27 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             {aspectRatio === 'full' ? 'FULL' : aspectRatio}
           </button>
 
+          <button type="button" disabled={isPhotoCapturing||isRecording||isRecordingStarting||isFinalizing||!onChangeWatermarkConfig}
+            onClick={()=>{setShowPhotoQualityPopup(false);setShowVideoQualityPopup(false);setShowCameraFilters(p=>!p);}}
+            aria-label="Bộ lọc camera" title="Bộ lọc ảnh và video"
+            aria-pressed={showCameraFilters}
+            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition disabled:opacity-40 ${showCameraFilters?'bg-[#E2B74B] text-[#060B14]':cameraFilterActive?'text-[#E2B74B] bg-[#E2B74B]/12':'text-[#94A3B8] hover:bg-white/10'}`}>
+            <Palette className="w-[19px] h-[19px]" style={iconRotationStyle}/>
+          </button>
+          {mode === 'photo' && (
+            <button type="button" disabled={isPhotoCapturing||!onChangeWatermarkConfig}
+              onClick={()=>{setShowCameraFilters(false);setShowPhotoQualityPopup(p=>!p);}}
+              className={`min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-full transition text-[11px] font-mono-tabular font-semibold ${showPhotoQualityPopup?'bg-[#E2B74B] text-[#060B14]':'bg-white/[0.08] text-[#E2B74B] hover:bg-white/15'}`}
+              aria-label="Tùy chỉnh chất lượng ảnh" title="Độ phân giải và chất lượng JPEG">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {!isLandscapeViewport && <span>{photoResolution}</span>}
+            </button>
+          )}
           {mode === 'video' && (
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
-               onClick={() => setShowVideoQualityPopup((p) => !p)}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
+               onClick={() => {setShowCameraFilters(false);setShowVideoQualityPopup((p) => !p);}}
               className={`min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-full transition text-[11px] font-mono-tabular font-semibold ${
                 showVideoQualityPopup
                   ? 'bg-[#E2B74B] text-[#060B14]'
@@ -697,6 +816,87 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           )}
         </div>
       </div>
+
+      {showCameraFilters && (
+        <section aria-label="Bộ lọc ảnh và video" className={`absolute z-40 rounded-xl bg-[#0D1729]/95 backdrop-blur-xl border border-white/15 p-2 shadow-xl space-y-1.5 ${isLandscapeViewport?'left-16 bottom-3 w-[min(280px,38%)] max-h-[85%] overflow-y-auto':'left-2 right-2 bottom-[calc(128px+var(--hnl-safe-bottom,0px))] max-h-[50%] overflow-y-auto overscroll-contain'}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white">Bộ lọc · <span className="text-[#E2B74B]" role="status">{PHOTO_FILTERS.find(p=>p.id===cameraFilterId)?.label||'Gốc'}</span></span>
+            <button type="button" className="text-xs text-[#E2B74B] min-h-8 px-2" onClick={()=>setShowCameraFilters(false)}>Xong</button>
+          </div>
+          {mode==='photo'&&<div className="flex gap-1" role="group" aria-label="Nhóm hiệu ứng camera">
+            {(['color','beauty','hd'] as const).map((tab)=><button key={tab} type="button" aria-pressed={cameraEffectTab===tab} onClick={()=>setCameraEffectTab(tab)}
+              className={`flex-1 min-h-9 rounded-lg text-xs ${cameraEffectTab===tab?'bg-[#E2B74B] text-[#060B14]':'bg-white/5 text-white'}`}>{tab==='color'?'Bộ lọc':tab==='beauty'?'Làm đẹp':'Chất lượng HD'}</button>)}
+          </div>}
+          {(mode==='video'||cameraEffectTab==='color')&&<>
+          <div className="flex gap-1.5 overflow-x-auto pb-1 overscroll-x-contain">
+            {PHOTO_FILTERS.map(p=><button key={p.id} type="button" aria-pressed={cameraFilterId===p.id}
+              onClick={()=>onChangeWatermarkConfig?.({cameraPhotoFilter:p.id,cameraFilterStrength:p.id==='original'?0:100})}
+              className={`relative shrink-0 w-[65px] rounded-lg p-1 border text-[10px] font-medium ${cameraFilterId===p.id?'border-[#E2B74B] text-[#E2B74B]':'border-white/10 text-white'}`}>
+              {filterThumbnail?<img src={filterThumbnail} alt="" draggable={false} className="w-full h-11 rounded object-cover" style={{filter:photoFilterCss({...DEFAULT_IMAGE_EDITS,photoFilter:p.id,filterStrength:100})}}/>:<span className="flex h-11 items-center justify-center rounded bg-[#192844]"><Palette className="w-4 h-4"/></span>}
+              {cameraFilterId===p.id&&<Check className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#E2B74B] text-[#060B14]"/>}
+              <span className="block mt-1 whitespace-nowrap">{p.label}</span></button>)}
+          </div>
+          {cameraFilterId!=='original'&&<label className="flex items-center gap-2 text-[11px] text-[#CBD5E1]"><span className="shrink-0">Cường độ</span>
+            <input type="range" min={0} max={100} step={1} value={cameraFilterStrength}
+              aria-label="Cường độ bộ lọc camera" onChange={e=>onChangeWatermarkConfig?.({cameraFilterStrength:Number(e.target.value)})}
+              className="min-w-0 flex-1 accent-[#E2B74B] h-2"/>
+            <span className="w-9 text-right text-[#E2B74B]">{cameraFilterStrength}%</span>
+          </label>}
+          {!filterThumbnail&&<p className="text-[10px] text-[#94A3B8]">Ảnh mẫu hiện khi camera sẵn sàng.</p>}
+          </>}
+          {mode==='photo'&&cameraEffectTab!=='color'&&<div className="space-y-1">
+            {HD_CONTROLS.filter(([key])=>cameraEffectTab==='beauty'?(key==='skinBright'||key==='skinSmooth'):(key!=='skinBright'&&key!=='skinSmooth')).map(([key,label])=>
+              <label key={key} className="flex items-center gap-2 min-h-9 text-xs text-white">
+                <span className="w-24 shrink-0">{label}</span>
+                <input type="range" min={0} max={100} step={1} value={resolvePhotoEnhance(cameraFilterEdits)[key]} aria-label={label}
+                  onChange={ev=>onChangeWatermarkConfig?.({cameraEnhance:{...watermarkConfig.cameraEnhance,[key]:Number(ev.target.value)}})}
+                  className="min-w-0 flex-1 accent-[#E2B74B] touch-pan-x h-8"/>
+                <span className="w-9 text-right tabular-nums">{Math.round(resolvePhotoEnhance(cameraFilterEdits)[key])}%</span>
+              </label>)}
+            <div className="flex items-center justify-between gap-2">
+              <button type="button" className="text-xs text-[#E2B74B] min-h-8" onClick={()=>onChangeWatermarkConfig?.({cameraEnhance:Object.fromEntries(HD_CONTROLS.map(([key])=>[key,0]))})}>Tắt HD</button>
+              <button type="button" className="text-xs text-[#E2B74B] min-h-8" onClick={()=>onChangeWatermarkConfig?.({cameraEnhance:{}})}>HD của mẫu</button>
+              <p role="status" className="text-[10px] text-[#94A3B8] text-right">{liveHDUnavailable?'Không xem trước được HD; ảnh lưu vẫn xử lý.':cameraHDActive?'Xem trước HD nhẹ · ảnh lưu đủ độ phân giải':'Kéo thanh để xem hiệu ứng.'}</p>
+            </div>
+          </div>}
+        </section>
+      )}
+
+      {/* Photo settings mirror the video settings slot, not a new toolbar row. */}
+      {mode==='photo' && showPhotoQualityPopup && (
+        <div className={`absolute z-40 w-[260px] max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl bg-[#0D1729]/95 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl space-y-3 ${isLandscapeViewport?'top-3 left-16':'top-14 right-3 max-h-[calc(100%-68px)]'}`}>
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] font-semibold text-[#F8FAFC]">Chất lượng ảnh</span>
+            <button type="button" onClick={()=>setShowPhotoQualityPopup(false)} className="text-xs text-[#94A3B8] hover:text-white px-1.5 py-0.5">Xong</button>
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-[11px] text-[#94A3B8]">Độ phân giải yêu cầu</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['720p','1080p','4K'] as VideoResolution[]).map(res=>(
+                <button key={res} type="button" aria-pressed={photoResolution===res} disabled={isPhotoCapturing}
+                  onClick={()=>onChangeWatermarkConfig?.({photoResolution:res})}
+                  className={`min-h-[36px] rounded-lg text-xs font-mono-tabular font-medium transition ${photoResolution===res?'bg-[#E2B74B] text-[#060B14] font-semibold':'bg-white/[0.06] text-[#F8FAFC] hover:bg-white/10'}`}>{res}</button>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#94A3B8]">Tùy khả năng camera; không phóng lớn ảnh để giả lập 4K.</p>
+            <p className="text-[11px] text-[#E2B74B]" role="status">Khung camera: {cameraReady&&liveRef.current?.videoWidth?liveRef.current.videoWidth+' × '+liveRef.current.videoHeight:'Đang kết nối'}</p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-[11px] text-[#94A3B8]">Mức nén JPEG · {photoJpegQuality}%</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([{label:'Chuẩn',value:85},{label:'Cao',value:95},{label:'Tối đa',value:100}]).map(q=>(
+                <button key={q.value} type="button" aria-pressed={photoJpegQuality===q.value} disabled={isPhotoCapturing}
+                  onClick={()=>onChangeWatermarkConfig?.({jpegQuality:q.value})}
+                  className={`min-h-[36px] rounded-lg text-xs font-medium transition ${photoJpegQuality===q.value?'bg-[#E2B74B] text-[#060B14] font-semibold':'bg-white/[0.06] text-[#F8FAFC] hover:bg-white/10'}`}>{q.label}</button>
+              ))}
+            </div>
+            <input type="range" min={70} max={100} step={1} value={photoJpegQuality} aria-label="Chất lượng JPEG ảnh chụp"
+              disabled={isPhotoCapturing} onChange={e=>onChangeWatermarkConfig?.({jpegQuality:Number(e.target.value)})}
+              className="w-full accent-[#E2B74B] h-2" />
+            <p className="text-[11px] text-[#94A3B8]">Áp dụng cho ảnh chụp thường, liên tiếp và ảnh đóng dấu mới. Không đổi chất lượng video.</p>
+          </div>
+        </div>
+      )}
 
       {/* Video Quality Popup (Clean floating popover, zero frame clutter) */}
       {mode === 'video' && showVideoQualityPopup && (
@@ -818,8 +1018,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Live camera stream — never an illustrative/mock photo. */}
           <video ref={liveRef} autoPlay playsInline muted
             aria-label="Khung ngắm camera trực tiếp"
-            style={{transform:`scale(${zoomLevel}) ${lens==='front'?'scaleX(-1)':''}`,filter:`brightness(${exposureFactor})`,transition:'transform 110ms ease-out'}}
+            style={{transform:`scale(${zoomLevel}) ${lens==='front'?'scaleX(-1)':''}`,filter:`brightness(${exposureFactor}) ${cameraColorFilter}`,transition:'transform 110ms ease-out'}}
             className="w-full h-full object-cover select-none pointer-events-none" />
+          <canvas ref={liveHDRef} aria-hidden="true" className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+            style={{visibility:'hidden',transform:lens==='front'?'scaleX(-1)':'none',filter:cameraColorFilter}} />
           {cameraReady && mode==='video' && isRecording && audioUnavailable && <div role="status" className="absolute top-14 left-3 z-20 max-w-[70%] rounded-md bg-[#7F1D1D]/90 px-2 py-1 text-left text-[11px] text-white pointer-events-none">Micro tắt · Video không tiếng</div>}
           {!cameraReady && <div className="absolute inset-0 z-10 flex flex-col gap-3 items-center justify-center p-6 bg-[#071121] text-center">
             <p className="text-sm text-[#F8FAFC]">{cameraError||'Đang mở camera thực tế…'}</p>
@@ -845,6 +1047,16 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           <WatermarkOverlay config={watermarkConfig} orientationDeg={watermarkTurn}
             photoCode={capturePreviewCode}/>
 
+          <div className="absolute top-2 left-2 z-30 flex items-center gap-1 rounded-lg bg-[#060B14]/85 px-1.5 text-xs text-[#E2B74B]" onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}>
+            {flashMode==='off'?<ZapOff className="w-4 h-4"/>:<Zap className="w-4 h-4"/>}
+            <select aria-label="Chế độ flash camera" title={torchSupported?'Đèn LED: tự động theo độ sáng, bật, tắt':'Camera hiện không hỗ trợ điều khiển đèn LED'} value={torchSupported?flashMode:'off'}
+              disabled={!cameraReady||!torchSupported||isPhotoCapturing||isRecording||isRecordingStarting||isFinalizing}
+              onChange={e=>(mode==='photo'?setPhotoFlashMode:setVideoFlashMode)(e.target.value as CameraFlashMode)}
+              className="min-h-[40px] max-w-[85px] bg-[#060B14] text-[#E2B74B] text-[11px] rounded disabled:opacity-50">
+              <option value="auto">Tự động</option><option value="on">Bật</option><option value="off">Tắt</option>
+            </select>
+            {!torchSupported&&cameraReady&&<span className="text-[10px] text-[#CBD5E1]">Không hỗ trợ</span>}
+          </div>
           {/* Recording live timer */}
           {isRecording && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-[#060B14]/80 backdrop-blur-md border border-[#EF4444]/40 flex items-center gap-2">
@@ -882,7 +1094,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()}>
               <span className="text-[10px] text-[#E2B74B]">Sáng</span>
               <input type="range" min="0.72" max="1.5" step="0.02" value={exposureFactor}
-                aria-label="Bù sáng tại điểm chạm" className="w-24 accent-[#E2B74B]"
+                aria-label="Bù sáng tại điểm chạm" disabled={captureBusy} className="w-24 accent-[#E2B74B]"
                 onChange={e=>setExposureFactor(Number(e.target.value))}/>
               <span className="text-[10px] tabular-nums">{Math.round(exposureFactor*100)}%</span>
               <span className="sr-only">{focusFeedback}</span>
@@ -926,6 +1138,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {lastRecordedVideo && !isRecording && !isLandscapeViewport ? (
             <button
               type="button"
+              disabled={cameraControlsLocked}
               onClick={onOpenLibrary}
               className="min-h-[36px] px-2.5 rounded-lg bg-[#121F36] text-[11px] font-medium text-[#E2B74B] flex items-center gap-1.5 hover:bg-[#192B4A] transition shrink-0"
             >
@@ -940,10 +1153,12 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           <div className={`flex items-center bg-[#111C30] p-0.5 rounded-xl border border-white/[0.07] ${isLandscapeViewport ? 'flex-col w-full' : 'flex-row'}`}>
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
               onClick={() => {
                 setMode('photo');
                 setShowVideoQualityPopup(false);
+                setShowPhotoQualityPopup(false);
+                setShowCameraFilters(false);
               }}
               className={`min-h-[34px] ${isLandscapeViewport ? 'w-full px-1' : 'px-3.5'} rounded-[10px] text-xs font-semibold tracking-wide transition ${
                 mode === 'photo'
@@ -955,8 +1170,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             </button>
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
-              onClick={() => {if(!isRecording)setMode('video');}}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
+              onClick={() => {if(!isRecording){setShowPhotoQualityPopup(false);setShowCameraFilters(false);setMode('video');}}}
               className={`min-h-[34px] ${isLandscapeViewport ? 'w-full px-1' : 'px-3.5'} rounded-[10px] text-xs font-semibold tracking-wide transition ${
                 mode === 'video'
                   ? 'bg-[#E2B74B] text-[#060B14]'
@@ -971,6 +1186,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {mode === 'photo' ? (
             <button
               type="button"
+              disabled={captureBusy}
               onClick={() => setBurstMode((b) => !b)}
               className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition shrink-0 ${
                 burstMode
@@ -997,7 +1213,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Left: Gallery Picker Thumbnail */}
           <button
             type="button"
-            disabled={isRecording || isRecordingStarting || isFinalizing}
+            disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
             onClick={onOpenLibrary}
             className="relative w-12 h-12 rounded-xl overflow-hidden border border-white/25 bg-[#111C30] flex items-center justify-center hover:border-[#E2B74B] active:scale-95 transition disabled:opacity-40"
             aria-label="Xem ảnh, video đã chụp"
@@ -1051,7 +1267,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Right: Flip Front / Rear Camera */}
           <button
             type="button"
-            disabled={isRecording || isRecordingStarting || isFinalizing}
+            disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
             style={isRecording?{display:'none'}:undefined}
             onClick={() => {
               setLens((l) => (l === 'rear' ? 'front' : 'rear'));

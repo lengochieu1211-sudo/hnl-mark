@@ -84,6 +84,11 @@ export interface WatermarkConfig {
   perPhotoOverrideEnabled: boolean;
   defaultAspectRatio: AspectRatioMode;
   jpegQuality: number;
+  /** Requested photo camera resolution; independent from video settings. */
+  photoResolution?: '720p' | '1080p' | '4K';
+  cameraPhotoFilter?: string;
+  cameraFilterStrength?: number;
+  cameraEnhance?: ImageEdits['enhance'];
 }
 
 export type MediaOrigin = 'saved-project' | 'newly-picked';
@@ -106,6 +111,12 @@ export interface ImageEdits {
   brightness: number; // 50..150 (100 default)
   contrast: number;   // 50..150 (100 default)
   saturation: number; // 0..180 (100 default)
+  /** Optional, backward compatible with existing photo edits. */
+  photoFilter?: string;
+  filterStrength?: number;
+  /** V1 is implicit for old saved edits; V2 only for newly chosen effects. */
+  enhanceVersion?: 2;
+  enhance?: {skinBright?:number;skinSmooth?:number;sharpness?:number;denoise?:number;clarity?:number;shadows?:number};
 }
 
 export interface MediaItem {
@@ -131,6 +142,8 @@ export interface MediaItem {
   location: string;
   coordinates: string;
   photoCode: string;
+  /** Stable independent 14-character Timemark display ID. */
+  timemarkCode?: string;
   customNote: string;
   templateId: string;
   edits: ImageEdits;

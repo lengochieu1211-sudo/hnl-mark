@@ -1,3 +1,4 @@
+import {mediaStampCode} from '../../services/timemarkSerial';
 /**
  * Shared, non-destructive image preview.
  * Show the ORIGINAL immediately; expensive rendering is only necessary after
@@ -6,7 +7,7 @@
  */
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import type {MediaItem,WatermarkConfig} from '../../types/hnl';
-import {createEditorPreview} from '../../services/smartErase';
+import {createEditorPreview,photoFilterCss,resolvePhotoEnhance,hasPhotoEnhance,photoEnhanceKey} from '../../services/smartErase';
 import {mediaWatermarkConfig} from '../../services/watermarkLocation';
 import {WatermarkOverlay} from './WatermarkOverlay';
 import {editedRasterSize,type StampReferenceSize} from '../../services/stampPreviewGeometry';
@@ -23,12 +24,12 @@ export const PhotoPreview:React.FC<{
  const [failure,setFailure]=useState('');
  const [retry,setRetry]=useState(0);
  const edits=media.edits;
- const structural=JSON.stringify([media.id,edits.smartErase||[],edits.cropRatio,edits.rotationDeg,edits.flipHorizontal]);
+ const structural=JSON.stringify([media.id,edits.smartErase||[],edits.cropRatio,edits.rotationDeg,edits.flipHorizontal,photoEnhanceKey(edits)]);
  const key=structural;
  const needsProcessing=!!((edits.smartErase||[]).length || (edits.cropRatio&&edits.cropRatio!=='free') ||
-   ((edits.rotationDeg||0)%360) || edits.flipHorizontal);
+   ((edits.rotationDeg||0)%360) || edits.flipHorizontal || hasPhotoEnhance(edits));
  // Color sliders never trigger a canvas encode or object-URL replacement.
- const processingEdits=useMemo(()=>({...edits,brightness:100,contrast:100,saturation:100}),[structural]);
+ const processingEdits=useMemo(()=>({...edits,brightness:100,contrast:100,saturation:100,photoFilter:'original',filterStrength:0,enhance:resolvePhotoEnhance(edits)}),[structural]);
  const [originalSize,setOriginalSize]=useState<StampReferenceSize|null>(null);
  useEffect(()=>{
   if(!needsProcessing||!media.rawBlob){setOriginalSize(null);return;}
@@ -115,8 +116,8 @@ export const PhotoPreview:React.FC<{
      onLoad={handleLoaded}
      onError={()=>setFailure('Không đọc được tệp ảnh. Vui lòng kiểm tra ảnh gốc trong thư viện.')}
      className="absolute inset-0 h-full w-full select-none"
-     style={{objectFit:ready?'fill':'contain',filter:`brightness(${edits.brightness??100}%) contrast(${edits.contrast??100}%) saturate(${edits.saturation??100}%)`}}/>
-    {canOverlay&&<WatermarkOverlay config={effective} orientationDeg={media.orientationDeg||0} photoCode={media.photoCode} referenceSize={referenceSize}/>}
+     style={{objectFit:ready?'fill':'contain',filter:photoFilterCss(edits)}}/>
+    {canOverlay&&<WatermarkOverlay config={effective} orientationDeg={media.orientationDeg||0} photoCode={mediaStampCode(effective.templateId,media)} referenceSize={referenceSize}/>}
    </div>
    {pending&&!compact&&<span className="absolute left-2 bottom-2 rounded bg-[#0B1424]/80 px-2 py-1 text-[10px] text-[#CBD5E1]" role="status">Đang áp dụng chỉnh sửa…</span>}
    {failure&&!compact&&<div role="alert" className="absolute left-2 right-2 bottom-2 flex items-center justify-between gap-2 rounded-lg bg-[#5B1D27]/95 px-2 py-1.5 text-[11px] text-white">
