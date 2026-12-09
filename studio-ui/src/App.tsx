@@ -183,7 +183,7 @@ export default function App() {
   pickerRef.current=importPickedFiles;
   useEffect(()=>{setupAndroidBridge(files=>pickerRef.current(files),(tab)=>{
     if(tab==='capture')setRoute('camera');if(tab==='library')setRoute('library');
-    if(tab==='stamp')setRoute('stamps');if(tab==='export')setRoute('export');
+    if(tab==='stamp'){setStampsSubTab('templates');setRoute('stamps');}if(tab==='export')setRoute('export');
   },()=>backRef.current());},[]);
   // Real Android system Back. Recording/finalization must be finished before navigation.
   backRef.current=()=>{
@@ -287,12 +287,12 @@ export default function App() {
       updateWatermarkConfig(patch);return;
     }
     if(!activeMedia||activeMedia.id==='no-media'){updateWatermarkConfig(patch);return;}
-    // Shared mode also changes future captures; preserve a per-media override for
-    // the selected original so its immutable captureWatermark cannot mask edits.
-    if(!watermarkConfig.perPhotoOverrideEnabled)updateWatermarkConfig(patch);
+    // Reject locked-media edits before touching the global camera settings.
     if(activeMedia.kind==='video'&&activeMedia.isStamped&&!activeMedia.stampedBlob){
-      alert('Video ghi bằng camera đã chèn dấu trực tiếp, chưa có bản raw không dấu để thay đổi mẫu. Hãy giữ nguyên bản gốc.');return;
+      alert('Video này đã chèn dấu trực tiếp. Để đổi dấu cho lần quay tiếp theo, chọn Dấu cho camera.');return;
     }
+    // Preserve the existing shared-mode behavior for explicit editable-media edits.
+    if(!watermarkConfig.perPhotoOverrideEnabled)updateWatermarkConfig(patch);
     persistMediaRevision(activeMedia.id,m=>{
       let url=m.url;
       // Invalidate previously encoded imported video as well as photo previews.
@@ -471,6 +471,7 @@ export default function App() {
               <HomeScreen
                 activeMedia={activeMedia ?? emptyPreview}
                 watermarkConfig={selectedStampConfig}
+                cameraConfig={watermarkConfig}
                 mediaCount={mediaItems.length}
                 onOpenCamera={() => setRoute('camera')}
                 onOpenLibrary={() => setRoute('library')}
@@ -486,11 +487,8 @@ export default function App() {
                 onSelectTemplate={(templateId) => {
                   const template=WATERMARK_TEMPLATES.find(t=>t.id===templateId);
                   if(!template)return;
-                  if(activeMedia?.kind==='video'&&activeMedia.isStamped&&!activeMedia.stampedBlob){
-                    alert('Video này đã chèn dấu trực tiếp và không có bản không dấu để chỉnh lại. Mẫu đã lưu vẫn được giữ nguyên.');
-                    return;
-                  }
-                  updateSelectedStampConfig(quickTemplateSelectionPatch(template));
+                  // Quick selection is for the next capture, never the last saved media.
+                  updateWatermarkConfig(quickTemplateSelectionPatch(template));
                 }}
               />
             )}
@@ -525,8 +523,11 @@ export default function App() {
                 key={stampsSubTab}
                 activeMedia={activeMedia ?? emptyPreview}
                 config={selectedStampConfig}
+                cameraConfig={watermarkConfig}
+                cameraPreview={emptyPreview}
                 initialSubTab={stampsSubTab}
                 onChangeConfig={updateSelectedStampConfig}
+                onChangeCameraConfig={updateWatermarkConfig}
                 onUpdateEdits={handleUpdateEdits}
               />
             )}

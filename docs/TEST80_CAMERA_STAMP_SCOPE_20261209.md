@@ -1,0 +1,7 @@
+# TEST80 — Camera stamp selection scope
+
+Baseline 6dbe12f8b19645da02085f26771d3a9032c3d29c. User reports inability to change stamp for future capture after saving photo/video. Root cause: capture sets activeMediaId; Home quick selection was routed to per-media update and blocked by baked-video guard; Cài dấu displayed historical snapshot over global camera config. Per-photo mode also prevented global change.
+
+Fix: Home quick selection always updates camera config and highlights camera selection independently. Cài dấu defaults to camera target with demonstration image, explicit saved-media target retains editing behavior, editor always uses selected media. Android Cài dấu entry resets templates tab. Locked baked video guard runs before shared updates. Camera-only changes do not persist media revisions. No renderer, video pipeline, scanner, storage or release identity changes. Debug .trial2580. Existing quick-stamp regression updated to assert new scope and guard order; real-device verification pending.
+
+Test sequence: choose A, capture photo; choose B, capture; record B, save; select C, record; choose none; repeat with per-photo override on; inspect earlier originals and stored stamps unchanged; edit previous photo via explicit media scope; locked baked video remains protected. Restart offline and confirm camera choice retained. Verify portrait/landscape. No Runtime Golden until phone tests pass.

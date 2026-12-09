@@ -16,6 +16,7 @@ import { AccordionSection } from '../common/AccordionSection';
 interface HomeScreenProps {
   activeMedia: MediaItem;
   watermarkConfig: WatermarkConfig;
+  cameraConfig: WatermarkConfig;
   mediaCount: number;
   onOpenCamera: () => void;
   onOpenLibrary: () => void;
@@ -28,6 +29,7 @@ interface HomeScreenProps {
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   activeMedia,
   watermarkConfig,
+  cameraConfig,
   mediaCount,
   onOpenCamera,
   onOpenLibrary,
@@ -42,6 +44,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const activeTemplate =
     WATERMARK_TEMPLATES.find((t) => t.id === watermarkConfig.templateId) ?? WATERMARK_TEMPLATES.find(t=>t.id==='timemark')!;
+  const cameraTemplate=WATERMARK_TEMPLATES.find(t=>t.id===cameraConfig.templateId)??WATERMARK_TEMPLATES.find(t=>t.id==='timemark')!;
   // Use the public catalog, including original Timemark and the basic date/time
   // presets; the first six independent entries previously hid those controls.
   const quickTemplates = TEMPLATE_CATALOG_GROUPS.filter(group=>group.category!=='none')
@@ -222,19 +225,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <section aria-label="Chức năng phụ thu gọn" className="pt-1">
         <AccordionSection
           title="Chọn nhanh mẫu dấu thời gian"
-          subtitle={`Đang chọn: ${activeTemplate.name} · ${TEMPLATE_CATALOG_GROUPS.filter(group=>group.category!=='none').reduce((sum,group)=>sum+group.templateIds.length,0)} mẫu có dấu`}
+          subtitle={`Camera: ${cameraTemplate.name} · ${TEMPLATE_CATALOG_GROUPS.filter(group=>group.category!=='none').reduce((sum,group)=>sum+group.templateIds.length,0)} mẫu có dấu`}
           isOpen={openSecondary === 'quick-stamps'}
           onToggle={() =>
             setOpenSecondary((s) => (s === 'quick-stamps' ? 'none' : 'quick-stamps'))
           }
         >
+          <p className="text-[11px] text-[#94A3B8] mb-2">Áp dụng cho lần chụp/quay tiếp theo; ảnh/video đã lưu giữ nguyên.</p>
           <div className="flex items-center gap-2 overflow-x-auto pb-1 hnl-scroll">
             {quickTemplates.map((tpl) => {
-                const selected = tpl.id === watermarkConfig.templateId;
+                const selected = tpl.id === cameraConfig.templateId;
                 return (
                   <button
                     key={tpl.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => onSelectTemplate(tpl.id)}
                     className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition border ${
                       selected
