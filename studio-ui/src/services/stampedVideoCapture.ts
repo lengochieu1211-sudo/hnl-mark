@@ -8,9 +8,10 @@ import {drawConfiguredStamp,isRenderableStamp} from './stampRenderer';
 import {capturedPhotoTurn,orientedFrameSize} from './capturedPhotoOrientation';
 import {cameraCenterCrop,outputAspect} from './cameraFrameGeometry';
 import {createVideoFramePacer,createCameraFramePacer,canSkipVideoBackground,videoCanvasFilter,neutralRearCrop} from './videoFramePacer';
+import {sparseStampTiles,type StampTile} from './videoStampTiles';
 import {canCacheTimemarkLayer,createVideoRenderStats,videoInputSnapshot,videoPreviewDelta} from './videoRenderDiagnostics';
 
-type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number};
+type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number;setPaused:(paused:boolean)=>void;updateView:(zoom:number,brightness:number)=>void};
 
 /** `orientation` is the automatic sensor/display residual, NEVER the manual stamp button.
  * `physicalAngle` may update while recording. Canvas dimensions remain fixed for the codec.
@@ -45,11 +46,13 @@ export async function createStampedVideoCapture(
  const fps=Math.min(30,Math.max(15,desiredFps));
  const shouldDraw=createVideoFramePacer(fps);
  const shouldDrawCamera=createCameraFramePacer(fps);
- const frameFilter=videoCanvasFilter(brightness,colorFilter);
+ let frameFilter=videoCanvasFilter(brightness,colorFilter),currentZoom=zoom,paused=false;
  // Keep the approved renderer and exact output dimensions. A full-size alpha
  // layer costs roughly 8 MiB at 1080p; never allocate one for larger rasters.
  let layer:HTMLCanvasElement|null=null,layerCtx:CanvasRenderingContext2D|null=null;
  let layerKey:string|null=null;
+ let stampTiles:StampTile[]|null=null;
+ let tileAnalysisFailed=false,tileAnalysisMs=0;
  if(canCacheTimemarkLayer(config.templateId,canvas.width,canvas.height,photoCode,config.autoTime,config.dateTimeIso)){
    try{
      layer=document.createElement('canvas');layer.width=canvas.width;layer.height=canvas.height;
@@ -59,7 +62,7 @@ export async function createStampedVideoCapture(
  }
  const releaseLayer=()=>{
    if(layer){layer.width=0;layer.height=0;}
-   layer=null;layerCtx=null;layerKey=null;
+   layer=null;layerCtx=null;layerKey=null;stampTiles=null;
  };
  const stats=createVideoRenderStats(fps);
  // Two snapshots only; avoid extra camera callbacks or pixel readbacks.
@@ -87,6 +90,7 @@ export async function createStampedVideoCapture(
  const frame=(now:number,mediaTime?:number)=>{
   if(!active)return;
   schedule();
+  if(paused)return;
   if(video.readyState<2||!video.videoWidth||!video.videoHeight)return;
   if(mediaTime===undefined?!shouldDraw(now):!shouldDrawCamera(mediaTime))return;
   const renderStart=performance.now();
@@ -96,7 +100,7 @@ export async function createStampedVideoCapture(
   const turn=capturedPhotoTurn(rawWidth,rawHeight,getPhysicalAngle(),getStampAngle());
   const oriented=orientedFrameSize(rawWidth,rawHeight,turn);
   const fillScale=Math.max(canvas.width/oriented.width,canvas.height/oriented.height);
-  const cropZoom=Math.max(1,Math.min(5,zoom));
+  const cropZoom=Math.max(1,Math.min(5,currentZoom));
   const direct=neutralRearCrop(rawWidth,rawHeight,canvas.width,canvas.height,cropZoom,turn,lens,frameFilter);
   if(direct){
     // Explicit neutral state, including after previous transformed frames.
@@ -129,8 +133,17 @@ export async function createStampedVideoCapture(
           layerCtx.clearRect(0,0,layer.width,layer.height);
           drawConfiguredStamp(layerCtx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
           layerKey=key;stats.stampRasterized();
+          // Bounded stamp-only readback once per refresh; retain full-layer fallback.
+          stampTiles=null;
+          if(!tileAnalysisFailed&&layer.width*layer.height>1280*720){
+            const begin=performance.now();
+            try{stampTiles=sparseStampTiles(layerCtx.getImageData(0,0,layer.width,layer.height).data,layer.width,layer.height);}
+            catch{tileAnalysisFailed=true;}
+            finally{tileAnalysisMs+=performance.now()-begin;}
+          }
         }
-        ctx.drawImage(layer,0,0);
+        if(stampTiles){for(const tile of stampTiles)ctx.drawImage(layer,tile.x,tile.y,tile.w,tile.h,tile.x,tile.y,tile.w,tile.h);}
+        else ctx.drawImage(layer,0,0);
       }catch{
         releaseLayer();
         drawConfiguredStamp(ctx,canvas.width,canvas.height,timestamp,0,photoCode,logo);
@@ -145,7 +158,10 @@ export async function createStampedVideoCapture(
  };
  const stream=canvas.captureStream(fps);
  frame(performance.now());
- return {stream,width:canvas.width,height:canvas.height,stop:()=>{
+ return {stream,width:canvas.width,height:canvas.height,
+  setPaused:value=>{paused=value;},
+  updateView:(nextZoom,nextBrightness)=>{if(Number.isFinite(nextZoom))currentZoom=nextZoom;if(Number.isFinite(nextBrightness))frameFilter=videoCanvasFilter(nextBrightness,colorFilter);},
+  stop:()=>{
   if(!active)return;
   active=false;
   if(pendingCamera){try{video.cancelVideoFrameCallback(frameId);}catch{/* already stopped */}}
@@ -157,6 +173,7 @@ export async function createStampedVideoCapture(
   // this as encoded FPS or actual dropped frames. No personal metadata.
   console.info('HNL_VIDEO_RENDER_DIAGNOSTICS',JSON.stringify({
     width:canvas.width,height:canvas.height,scheduler:cameraClock?'camera-frame':'animation-frame',...stats.summary(),inputStart,inputEnd,
+    stampTileAnalysisMs:Math.round(tileAnalysisMs*100)/100,
     ...videoPreviewDelta(inputStart,inputEnd)
   }));
  }};

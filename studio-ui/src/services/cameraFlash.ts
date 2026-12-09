@@ -16,10 +16,11 @@ export function sampleCameraLuma(video:HTMLVideoElement):number|null{
   return total/(pixels.length/4);
  }catch{return null;}
 }
-export async function setCameraTorch(track:MediaStreamTrack,enabled:boolean):Promise<boolean>{
+export async function setCameraTorch(track:MediaStreamTrack,enabled:boolean,timeoutMs=1800):Promise<boolean>{
  if(!supportsCameraTorch(track))return false;
+ let timer:ReturnType<typeof setTimeout>|undefined;
  try{
-  await track.applyConstraints({advanced:[{torch:enabled} as MediaTrackConstraintSet]});
-  return (track.getSettings() as MediaTrackSettings&{torch?:boolean}).torch===enabled;
- }catch{return false;}
+  const applied=await Promise.race([track.applyConstraints({advanced:[{torch:enabled} as MediaTrackConstraintSet]}).then(()=>true),new Promise<boolean>(resolve=>{timer=setTimeout(()=>{try{track.stop();}catch{}resolve(false);},timeoutMs);})]);
+  return applied&&track.readyState==='live'&&(track.getSettings() as MediaTrackSettings&{torch?:boolean}).torch===enabled;
+ }catch{return false;}finally{if(timer!==undefined)clearTimeout(timer);}
 }

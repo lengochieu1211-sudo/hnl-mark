@@ -182,6 +182,7 @@ export default function App() {
   const pickerRef=useRef(importPickedFiles);
   pickerRef.current=importPickedFiles;
   useEffect(()=>{setupAndroidBridge(files=>pickerRef.current(files),(tab)=>{
+    if((window as any).__hnlStudioRecording===true){alert('Hãy chờ chụp/quay và lưu hoàn tất.');return;}
     if(tab==='capture')setRoute('camera');if(tab==='library')setRoute('library');
     if(tab==='stamp'){setStampsSubTab('templates');setRoute('stamps');}if(tab==='export')setRoute('export');
   },()=>backRef.current());},[]);

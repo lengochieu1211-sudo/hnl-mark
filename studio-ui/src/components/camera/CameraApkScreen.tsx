@@ -112,7 +112,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const pausedAtRef = useRef(0);
   const pausedTotalRef = useRef(0);
   const [isPaused,setIsPaused] = useState(false);
-  const stampedCaptureRef = useRef<{stop:()=>void}|null>(null);
+  const stampedCaptureRef = useRef<Awaited<ReturnType<typeof createStampedVideoCapture>>|null>(null);
   const [isFinalizing, setIsFinalizing] = useState<boolean>(false);
   const [recordSeconds, setRecordSeconds] = useState<number>(0);
   const [showVideoQualityPopup, setShowVideoQualityPopup] = useState<boolean>(false);
@@ -161,6 +161,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const [cameraError,setCameraError] = useState<string>('');
   const [cameraReady,setCameraReady] = useState(false);
+  const captureBusy=isPhotoCapturing||isRecordingStarting||isFinalizing;
+  const cameraControlsLocked=captureBusy||isRecording;
+  useEffect(()=>{stampedCaptureRef.current?.updateView(zoomLevel,exposureFactor);},[zoomLevel,exposureFactor]);
   const liveHDSettings=useRef<LiveHDSettings>({edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel});
   liveHDSettings.current={edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel};
   // Use the same six-control pixel algorithm as still export, at bounded preview resolution.
@@ -173,7 +176,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   },[cameraReady,mode,cameraHDActive,lens,isPhotoCapturing]);
   // Capture one tiny, unfiltered camera frame for all filter swatches. No extra stream.
   useEffect(()=>{
-    if(!showCameraFilters||!cameraReady){setFilterThumbnail('');return;}
+    if(!showCameraFilters||!cameraReady||cameraControlsLocked){setFilterThumbnail('');return;}
     const refresh=()=>{
       const live=liveRef.current;if(!live||live.readyState<2||!live.videoWidth||!live.videoHeight)return;
       try{
@@ -189,7 +192,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     };
     refresh();const timer=window.setInterval(refresh,1200);
     return ()=>{window.clearInterval(timer);};
-  },[showCameraFilters,cameraReady,lens,exposureFactor]);
+  },[showCameraFilters,cameraReady,lens,exposureFactor,cameraControlsLocked]);
   const [cameraRetryKey,setCameraRetryKey] = useState(0);
   const [audioUnavailable,setAudioUnavailable] = useState(false);
   const [allowSilentRecording,setAllowSilentRecording]=useState(false);
@@ -271,8 +274,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   },[watermarkConfig.locationSource]);
 
   // A hardware Back/close during recording or commit must not silently lose video.
-  useEffect(()=>{(window as any).__hnlStudioRecording=isRecording||isRecordingStarting||isFinalizing;
-    return ()=>{(window as any).__hnlStudioRecording=false};},[isRecording,isRecordingStarting,isFinalizing]);
+  useEffect(()=>{(window as any).__hnlStudioRecording=isRecording||isRecordingStarting||isFinalizing||isPhotoCapturing;
+    return ()=>{(window as any).__hnlStudioRecording=false};},[isRecording,isRecordingStarting,isFinalizing,isPhotoCapturing]);
   // Stop and preserve what was recorded when the app becomes hidden/locked.
   useEffect(()=>{const hide=()=>{if(document.hidden&&recorderRef.current&&recorderRef.current.state!=='inactive')recorderRef.current.stop();};
     document.addEventListener('visibilitychange',hide);
@@ -294,6 +297,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   };
 
   const triggerZoomUpdate = (nextZoom: number) => {
+    if(captureBusy)return;
     const clamped = Math.min(5, Math.max(1, Number(nextZoom.toFixed(2))));
     setZoomLevel(clamped);
     setShowZoomBadge(true);
@@ -338,7 +342,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   // Tap-to-meter and focus: request actual track constraints when provided by WebView.
   // Software metering is used only as a labeled fallback; it affects previews AND exports.
   const handlePreviewTap = async (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!previewRef.current || !liveRef.current) return;
+    if (captureBusy||!previewRef.current || !liveRef.current) return;
     if (showVideoQualityPopup || showPhotoQualityPopup || showCameraFilters) { setShowVideoQualityPopup(false); setShowPhotoQualityPopup(false); setShowCameraFilters(false); return; }
     if(pinchStartDistRef.current)return;
     const rect=previewRef.current.getBoundingClientRect();
@@ -383,14 +387,15 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     const recorder=recorderRef.current;
     if(!recorder || !isRecording)return;
     if(recorder.state==='recording' && typeof recorder.pause==='function'){
-      try{recorder.pause();pausedAtRef.current=Date.now();setIsPaused(true);}catch(e){triggerTransientToast('Không thể tạm dừng: '+String(e));}
+      try{recorder.pause();stampedCaptureRef.current?.setPaused(true);pausedAtRef.current=Date.now();setIsPaused(true);}catch(e){triggerTransientToast('Không thể tạm dừng: '+String(e));}
     }else if(recorder.state==='paused' && typeof recorder.resume==='function'){
-      try{recorder.resume();pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;setIsPaused(false);}
+      try{recorder.resume();stampedCaptureRef.current?.setPaused(false);pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;setIsPaused(false);}
       catch(e){triggerTransientToast('Không thể quay tiếp: '+String(e));}
     }
   };
 
   const handleCycleOrientation = () => {
+    if(cameraControlsLocked)return;
     const idx = ORIENTATION_CYCLE.indexOf(orientationDeg);
     const next = ORIENTATION_CYCLE[(idx + 1) % ORIENTATION_CYCLE.length];
     stampOrientationRef.current=next;setOrientationDeg(next);
@@ -399,6 +404,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   };
 
   const handleCycleAspect = () => {
+    if(cameraControlsLocked)return;
     const idx = ASPECT_CYCLE.indexOf(aspectRatio);
     const next = ASPECT_CYCLE[(idx + 1) % ASPECT_CYCLE.length];
     setAspectRatio(next);
@@ -409,7 +415,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
   const releaseFlash=async()=>{
     const track=flashTrackRef.current;flashTrackRef.current=null;
-    if(track&&track.readyState==='live'&&!await setCameraTorch(track,false)){
+    if(track&&(track.readyState!=='live'||!await setCameraTorch(track,false))){
       // A rejected off constraint must not leave an illuminated camera running.
       track.stop();if(streamRef.current?.getVideoTracks().includes(track))setCameraRetryKey(k=>k+1);
     }
@@ -480,7 +486,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     }
     if(isFinalizing||isRecordingStarting||startPendingRef.current)return;
     if(!isRecording){
-      startPendingRef.current=true;setIsRecordingStarting(true);
+      startPendingRef.current=true;setIsRecordingStarting(true);setShowCameraFilters(false);setShowVideoQualityPopup(false);
       try{
       let stream=streamRef.current;if(!stream||!stream.active)throw Error('Camera chưa sẵn sàng');
       if(typeof MediaRecorder==='undefined')throw Error('WebView không hỗ trợ MediaRecorder');
@@ -520,6 +526,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         photoCode,lens,zoomLevel,exposureFactor,videoSettings.fps,aspectRatio,cameraColorFilter);
        setShowCameraFilters(false);
       stampedCaptureRef.current=capture;
+      if(document.hidden||streamRef.current!==stream||!stream.active)throw Error('Camera không còn sẵn sàng để bắt đầu quay.');
       const activeMicrophone=isLiveMicrophone(stream)?stream:audioStreamRef.current;
       const hasAudio=hasReadyMic;
       const recStream=new MediaStream([...capture.stream.getVideoTracks(),...(hasAudio?activeMicrophone!.getAudioTracks():[])]);
@@ -544,6 +551,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       rec.ondataavailable=e=>{if(e.data?.size)chunksRef.current.push(e.data);};
       rec.onerror=()=>triggerTransientToast('Lỗi ghi video; vui lòng kiểm tra lại.');
       rec.onstop=async()=>{
+        setIsFinalizing(true);
         if(recorderRef.current===rec)recorderRef.current=null;
         stampedCaptureRef.current?.stop();stampedCaptureRef.current=null;
         if(flashTrackRef.current)await releaseFlash();
@@ -718,8 +726,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (isRecording || isRecordingStarting || isFinalizing || recorderRef.current?.state==='recording') {
-              triggerTransientToast('Hãy dừng quay và chờ lưu video hoàn tất trước khi thoát.');
+            if (photoCaptureLock.current||startPendingRef.current||cameraControlsLocked||recorderRef.current?.state==='recording') {
+              triggerTransientToast('Hãy chờ chụp/quay và lưu hoàn tất trước khi thoát.');
               return;
             }
             onCloseCamera();
@@ -746,6 +754,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
           <button
             type="button"
+            disabled={cameraControlsLocked}
             onClick={handleCycleOrientation}
             className={`min-w-[44px] min-h-[44px] px-1.5 flex items-center justify-center gap-1 rounded-full transition ${
               orientationDeg !== 0
@@ -763,6 +772,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
           <button
             type="button"
+            disabled={cameraControlsLocked}
             onClick={handleCycleAspect}
             className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center rounded-full text-[#F8FAFC] hover:bg-white/10 transition text-[12px] font-mono-tabular font-medium"
             aria-label="Đổi tỷ lệ khung hình"
@@ -790,7 +800,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {mode === 'video' && (
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
                onClick={() => {setShowCameraFilters(false);setShowVideoQualityPopup((p) => !p);}}
               className={`min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-full transition text-[11px] font-mono-tabular font-semibold ${
                 showVideoQualityPopup
@@ -1084,7 +1094,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()}>
               <span className="text-[10px] text-[#E2B74B]">Sáng</span>
               <input type="range" min="0.72" max="1.5" step="0.02" value={exposureFactor}
-                aria-label="Bù sáng tại điểm chạm" className="w-24 accent-[#E2B74B]"
+                aria-label="Bù sáng tại điểm chạm" disabled={captureBusy} className="w-24 accent-[#E2B74B]"
                 onChange={e=>setExposureFactor(Number(e.target.value))}/>
               <span className="text-[10px] tabular-nums">{Math.round(exposureFactor*100)}%</span>
               <span className="sr-only">{focusFeedback}</span>
@@ -1128,6 +1138,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {lastRecordedVideo && !isRecording && !isLandscapeViewport ? (
             <button
               type="button"
+              disabled={cameraControlsLocked}
               onClick={onOpenLibrary}
               className="min-h-[36px] px-2.5 rounded-lg bg-[#121F36] text-[11px] font-medium text-[#E2B74B] flex items-center gap-1.5 hover:bg-[#192B4A] transition shrink-0"
             >
@@ -1142,7 +1153,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           <div className={`flex items-center bg-[#111C30] p-0.5 rounded-xl border border-white/[0.07] ${isLandscapeViewport ? 'flex-col w-full' : 'flex-row'}`}>
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
               onClick={() => {
                 setMode('photo');
                 setShowVideoQualityPopup(false);
@@ -1159,7 +1170,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             </button>
             <button
               type="button"
-              disabled={isRecording || isRecordingStarting || isFinalizing}
+              disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
               onClick={() => {if(!isRecording){setShowPhotoQualityPopup(false);setShowCameraFilters(false);setMode('video');}}}
               className={`min-h-[34px] ${isLandscapeViewport ? 'w-full px-1' : 'px-3.5'} rounded-[10px] text-xs font-semibold tracking-wide transition ${
                 mode === 'video'
@@ -1175,6 +1186,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {mode === 'photo' ? (
             <button
               type="button"
+              disabled={captureBusy}
               onClick={() => setBurstMode((b) => !b)}
               className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition shrink-0 ${
                 burstMode
@@ -1201,7 +1213,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Left: Gallery Picker Thumbnail */}
           <button
             type="button"
-            disabled={isRecording || isRecordingStarting || isFinalizing}
+            disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
             onClick={onOpenLibrary}
             className="relative w-12 h-12 rounded-xl overflow-hidden border border-white/25 bg-[#111C30] flex items-center justify-center hover:border-[#E2B74B] active:scale-95 transition disabled:opacity-40"
             aria-label="Xem ảnh, video đã chụp"
@@ -1255,7 +1267,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Right: Flip Front / Rear Camera */}
           <button
             type="button"
-            disabled={isRecording || isRecordingStarting || isFinalizing}
+            disabled={isRecording || isRecordingStarting || isFinalizing || isPhotoCapturing}
             style={isRecording?{display:'none'}:undefined}
             onClick={() => {
               setLens((l) => (l === 'rear' ? 'front' : 'rear'));
