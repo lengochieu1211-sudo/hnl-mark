@@ -7,7 +7,7 @@ import {loadWatermarkLogo} from './watermarkLogo';
 import {drawConfiguredStamp,isRenderableStamp} from './stampRenderer';
 import {capturedPhotoTurn,orientedFrameSize} from './capturedPhotoOrientation';
 import {cameraCenterCrop,outputAspect} from './cameraFrameGeometry';
-import {createVideoFramePacer,createCameraFramePacer,canSkipVideoBackground,videoCanvasFilter} from './videoFramePacer';
+import {createVideoFramePacer,createCameraFramePacer,canSkipVideoBackground,videoCanvasFilter,neutralRearCrop} from './videoFramePacer';
 import {canCacheTimemarkLayer,createVideoRenderStats,videoInputSnapshot,videoPreviewDelta} from './videoRenderDiagnostics';
 
 type StampedCapture={stream:MediaStream;stop:()=>void;width:number;height:number};
@@ -97,6 +97,9 @@ export async function createStampedVideoCapture(
   const oriented=orientedFrameSize(rawWidth,rawHeight,turn);
   const fillScale=Math.max(canvas.width/oriented.width,canvas.height/oriented.height);
   const cropZoom=Math.max(1,Math.min(5,zoom));
+  const direct=neutralRearCrop(rawWidth,rawHeight,canvas.width,canvas.height,cropZoom,turn,lens,frameFilter);
+  if(direct){ctx.drawImage(video,direct.x,direct.y,direct.w,direct.h,0,0,canvas.width,canvas.height);}
+  else{
   ctx.save();
   if(!canSkipVideoBackground(rawWidth,rawHeight,canvas.width,canvas.height,turn,cropZoom,frameFilter)){
    ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -110,13 +113,14 @@ export async function createStampedVideoCapture(
   ctx.drawImage(video,(rawWidth-srcW)/2,(rawHeight-srcH)/2,srcW,srcH,
    -rawWidth/2,-rawHeight/2,rawWidth,rawHeight);
   ctx.restore();
+  }
   if(config.templateId!=='none'){
     const timestamp=config.autoTime?{...config,dateTimeIso:toLocalTime(new Date())}:config;
     if(layer&&layerCtx){
       try{
         // A single recording has a fixed stamp configuration, dimensions,
-        // orientation and serial. Refresh automatic date/time each second.
-        const key=timestamp.dateTimeIso;
+        // orientation and serial. Refresh original Timemark only when its visible minute changes.
+        const key=config.autoTime?timestamp.dateTimeIso.slice(0,16):timestamp.dateTimeIso;
         if(layerKey!==key){
           layerCtx.clearRect(0,0,layer.width,layer.height);
           drawConfiguredStamp(layerCtx,canvas.width,canvas.height,timestamp,0,photoCode,logo);

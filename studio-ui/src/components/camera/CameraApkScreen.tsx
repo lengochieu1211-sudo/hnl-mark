@@ -13,6 +13,8 @@ import {
   SlidersHorizontal,
   Palette,
   X,
+  Zap,
+  ZapOff,
 } from 'lucide-react';
 import {
   AspectRatioMode,
@@ -31,6 +33,7 @@ import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import { setAndroidCameraActive } from '../../services/deviceBridge';
 import { createStampedVideoCapture } from '../../services/stampedVideoCapture';
+import {supportsCameraTorch,flashNeedsLight,sampleCameraLuma,setCameraTorch,type CameraFlashMode} from '../../services/cameraFlash';
 import {recordingOutputEstimate} from '../../services/videoRenderDiagnostics';
 import {PHOTO_FILTERS,photoFilterCss,HD_CONTROLS,resolvePhotoEnhance} from '../../services/smartErase';
 import {startLivePhotoEnhance,type LiveHDSettings} from '../../services/livePhotoEnhance';
@@ -80,6 +83,11 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 }) => {
   const [mode, setMode] = useState<CameraMode>('photo');
   const [lens, setLens] = useState<CameraLens>('rear');
+  const [photoFlashMode,setPhotoFlashMode]=useState<CameraFlashMode>('off');
+  const [videoFlashMode,setVideoFlashMode]=useState<CameraFlashMode>('off');
+  const flashMode=mode==='photo'?photoFlashMode:videoFlashMode;
+  const [torchSupported,setTorchSupported]=useState(false);
+  const flashTrackRef=useRef<MediaStreamTrack|null>(null);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [burstMode, setBurstMode] = useState<boolean>(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>(watermarkConfig.defaultAspectRatio || '4:3');
@@ -207,7 +215,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     return ()=>window.removeEventListener('hnl-studio:orientation',changed);
   },[]);
   useEffect(()=>{
-    let closed=false;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);
+    let closed=false;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);setTorchSupported(false);
     const start=async()=>{
       try{
         if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera WebView không khả dụng trên thiết bị này.');
@@ -232,6 +240,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           setAudioIssue(track?.muted?'Micro đang bị Android tắt hoặc tạm ngắt nguồn âm thanh.':opened.microphoneError?describeMicFailure(opened.microphoneError):'');
         }else{setMicrophoneReady(false);setAudioIssue('');}
         if(liveRef.current){liveRef.current.srcObject=stream;await liveRef.current.play().catch(()=>{});}
+        if(closed)return;
+        setTorchSupported(supportsCameraTorch(stream.getVideoTracks()[0]));
         setCameraReady(true);setAndroidCameraActive(true);
       }catch(e){if(!closed)setCameraError(e instanceof Error?e.message:String(e));}
     };
@@ -397,6 +407,24 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const activeSceneUrl =
     lens === 'rear' ? DEMO_IMAGES.rearConstruction : DEMO_IMAGES.frontEngineer;
 
+  const releaseFlash=async()=>{
+    const track=flashTrackRef.current;flashTrackRef.current=null;
+    if(track&&track.readyState==='live'&&!await setCameraTorch(track,false)){
+      // A rejected off constraint must not leave an illuminated camera running.
+      track.stop();if(streamRef.current?.getVideoTracks().includes(track))setCameraRetryKey(k=>k+1);
+    }
+  };
+  const prepareFlash=async(live:HTMLVideoElement,track?:MediaStreamTrack)=>{
+    if(flashMode==='off')return;
+    if(!supportsCameraTorch(track)||!track){if(flashMode==='on')triggerTransientToast('Camera không hỗ trợ điều khiển đèn LED.');return;}
+    const luma=flashMode==='auto'?sampleCameraLuma(live):null;
+    if(!flashNeedsLight(flashMode,luma))return;
+    flashTrackRef.current=track;
+    if(!await setCameraTorch(track,true)){
+      await releaseFlash();triggerTransientToast('Không xác nhận được đèn LED; tiếp tục nếu camera sẵn sàng.');return;
+    }
+    await new Promise(resolve=>window.setTimeout(resolve,250));
+  };
   const handleShutterPress = async () => {
     const live=liveRef.current;
     if(!cameraReady||!live||live.readyState<2){triggerTransientToast('Camera chưa sẵn sàng; kiểm tra quyền truy cập.');return;}
@@ -405,7 +433,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       photoCaptureLock.current=true;setIsPhotoCapturing(true);setShowPhotoQualityPopup(false);setShowCameraFilters(false);
       try{
       const count=burstMode?3:1;
-      // No await here: capture the actual frame when the shutter was pressed.
+      if(flashMode!=='off')await prepareFlash(live,streamRef.current?.getVideoTracks()[0]);
+      // With flash off, capture the actual frame without waiting for a lamp.
+      if(!streamRef.current?.getVideoTracks().some(t=>t.readyState==='live'))throw Error('Camera đã ngắt; vui lòng thử lại.');
       const fix=latestGpsRef.current;
       const shotGps=watermarkConfig.locationSource==='device'&&fix&&Date.now()-fix.timestamp<30000?fix.coordinates:undefined;
       // A GPS-resolved address belongs to the same place, never to a new fix
@@ -422,6 +452,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         ctx.filter=`brightness(${exposureFactor})`;
         ctx.drawImage(live,(canvas.width-w)/2,(canvas.height-h)/2,w,h,0,0,canvas.width,canvas.height);
         ctx.filter='none';
+        if(i===count-1&&flashTrackRef.current)await releaseFlash();
         // The preview watermark already rotates correctly. Rotate the actual
         // image pixels when the camera track raster has the wrong portrait/
         // landscape shape for the physical handset. No EXIF-only workaround.
@@ -444,7 +475,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         if(i<count-1)await new Promise(resolve=>window.setTimeout(resolve,230));
       }
       // Quiet success: only the camera shutter flash and updated thumbnail signal a saved photo.
-      }finally{photoCaptureLock.current=false;setIsPhotoCapturing(false);}
+      }finally{if(flashTrackRef.current)await releaseFlash();photoCaptureLock.current=false;setIsPhotoCapturing(false);}
       return;
     }
     if(isFinalizing||isRecordingStarting||startPendingRef.current)return;
@@ -478,6 +509,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       setAudioUnavailable(!hasReadyMic);
       if(hasReadyMic)setAudioIssue('');
       else if(!allowSilentRecording)throw Error('Micro không truyền âm thanh (bị hệ thống tắt/ngắt). Không tạo video câm; hãy kiểm tra công tắc quyền Micro của Android.');
+      setTorchSupported(supportsCameraTorch(stream.getVideoTracks()[0]));
+      if(flashMode!=='off')await prepareFlash(live,stream.getVideoTracks()[0]);
+      if(streamRef.current!==stream||!stream.getVideoTracks().some(t=>t.readyState==='live'))throw Error('Camera đã ngắt; vui lòng thử lại.');
       const photoCode=capturePreviewCode;
       // The export raster is normalized once at record start.
       const stampConfig={...watermarkConfig};
@@ -512,6 +546,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       rec.onstop=async()=>{
         if(recorderRef.current===rec)recorderRef.current=null;
         stampedCaptureRef.current?.stop();stampedCaptureRef.current=null;
+        if(flashTrackRef.current)await releaseFlash();
         if(pausedAtRef.current){pausedTotalRef.current+=Date.now()-pausedAtRef.current;pausedAtRef.current=0;}
         setIsPaused(false);
         audioStreamRef.current?.getTracks().forEach(t=>t.stop());audioStreamRef.current=null;
@@ -542,6 +577,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       };
       rec.start(1000);pausedAtRef.current=0;pausedTotalRef.current=0;setIsPaused(false);recordStartedAtRef.current=Date.now();setRecordSeconds(0);setIsRecording(true);setShowVideoQualityPopup(false);
       }catch(e){
+        if(flashTrackRef.current)await releaseFlash();
         stampedCaptureRef.current?.stop();stampedCaptureRef.current=null;
         audioStreamRef.current?.getTracks().forEach(t=>t.stop());audioStreamRef.current=null;
         triggerTransientToast('Không khởi tạo được video: '+String(e));
@@ -1001,6 +1037,16 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           <WatermarkOverlay config={watermarkConfig} orientationDeg={watermarkTurn}
             photoCode={capturePreviewCode}/>
 
+          <div className="absolute top-2 left-2 z-30 flex items-center gap-1 rounded-lg bg-[#060B14]/85 px-1.5 text-xs text-[#E2B74B]" onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}>
+            {flashMode==='off'?<ZapOff className="w-4 h-4"/>:<Zap className="w-4 h-4"/>}
+            <select aria-label="Chế độ flash camera" title={torchSupported?'Đèn LED: tự động theo độ sáng, bật, tắt':'Camera hiện không hỗ trợ điều khiển đèn LED'} value={torchSupported?flashMode:'off'}
+              disabled={!cameraReady||!torchSupported||isPhotoCapturing||isRecording||isRecordingStarting||isFinalizing}
+              onChange={e=>(mode==='photo'?setPhotoFlashMode:setVideoFlashMode)(e.target.value as CameraFlashMode)}
+              className="min-h-[40px] max-w-[85px] bg-[#060B14] text-[#E2B74B] text-[11px] rounded disabled:opacity-50">
+              <option value="auto">Tự động</option><option value="on">Bật</option><option value="off">Tắt</option>
+            </select>
+            {!torchSupported&&cameraReady&&<span className="text-[10px] text-[#CBD5E1]">Không hỗ trợ</span>}
+          </div>
           {/* Recording live timer */}
           {isRecording && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-[#060B14]/80 backdrop-blur-md border border-[#EF4444]/40 flex items-center gap-2">

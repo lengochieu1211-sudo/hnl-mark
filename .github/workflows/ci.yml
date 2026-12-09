@@ -129,3 +129,4 @@ jobs:
           node --experimental-strip-types tests/test_studio75_live_hd.mjs
           node --experimental-strip-types tests/test_studio76_video_pacing.mjs
           node --experimental-strip-types tests/test_studio77_video_diagnostics.mjs
+          node --experimental-strip-types tests/test_studio81_flash.mjs

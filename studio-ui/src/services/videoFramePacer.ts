@@ -37,3 +37,11 @@ export function createCameraFramePacer(fps:number){
 export function canSkipVideoBackground(rawW:number,rawH:number,outputW:number,outputH:number,turn:number,zoom:number,filter:string){
  return turn===0&&zoom===1&&filter==='none'&&rawW===outputW&&rawH===outputH&&rawW>0&&rawH>0;
 }
+
+/** Exact source rectangle of the existing center-fill transform, for neutral rear camera. */
+export function neutralRearCrop(rawW:number,rawH:number,outW:number,outH:number,zoom:number,turn:number,lens:string,filter:string){
+ if(turn!==0||lens!=='rear'||filter!=='none'||![rawW,rawH,outW,outH,zoom].every(Number.isFinite)||Math.min(rawW,rawH,outW,outH,zoom)<=0)return null;
+ const scale=Math.max(outW/rawW,outH/rawH),z=Math.max(1,Math.min(5,zoom));
+ const w=outW/scale/z,h=outH/scale/z;
+ return {x:(rawW-w)/2,y:(rawH-h)/2,w,h};
+}

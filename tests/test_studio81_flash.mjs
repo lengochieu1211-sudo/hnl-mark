@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {supportsCameraTorch,flashNeedsLight,setCameraTorch} from '../studio-ui/src/services/cameraFlash.ts';
+let torch=false;
+const t={readyState:'live',getCapabilities:()=>({torch:true}),getSettings:()=>({torch}),applyConstraints:async c=>{torch=c.advanced[0].torch;}};
+assert.equal(supportsCameraTorch(t),true);
+assert.equal(supportsCameraTorch({...t,getCapabilities:()=>({})}),false);
+assert.equal(supportsCameraTorch({...t,readyState:'ended'}),false);
+assert.equal(flashNeedsLight('auto',20),true);
+assert.equal(flashNeedsLight('auto',55),false);
+assert.equal(flashNeedsLight('auto',null),false);
+assert.equal(flashNeedsLight('on',null),true);
+assert.equal(flashNeedsLight('off',0),false);
+assert.equal(await setCameraTorch(t,true),true);
+assert.equal(await setCameraTorch(t,false),true);
+assert.equal(await setCameraTorch({...t,applyConstraints:async()=>{}},true),false);
+assert.equal(await setCameraTorch({...t,applyConstraints:async()=>{throw Error('no');}},true),false);
+console.log('PASS TEST81 flash capability, auto threshold, applied settings and rejection');
