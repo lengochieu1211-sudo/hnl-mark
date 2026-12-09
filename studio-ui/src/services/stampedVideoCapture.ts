@@ -98,7 +98,11 @@ export async function createStampedVideoCapture(
   const fillScale=Math.max(canvas.width/oriented.width,canvas.height/oriented.height);
   const cropZoom=Math.max(1,Math.min(5,zoom));
   const direct=neutralRearCrop(rawWidth,rawHeight,canvas.width,canvas.height,cropZoom,turn,lens,frameFilter);
-  if(direct){ctx.drawImage(video,direct.x,direct.y,direct.w,direct.h,0,0,canvas.width,canvas.height);}
+  if(direct){
+    // Explicit neutral state, including after previous transformed frames.
+    ctx.filter='none';
+    ctx.drawImage(video,direct.x,direct.y,direct.w,direct.h,0,0,canvas.width,canvas.height);
+  }
   else{
   ctx.save();
   if(!canSkipVideoBackground(rawWidth,rawHeight,canvas.width,canvas.height,turn,cropZoom,frameFilter)){
