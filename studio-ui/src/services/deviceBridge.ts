@@ -16,10 +16,10 @@ async function nativeTransfer(blob:Blob,name:string,sharing:boolean):Promise<voi
  catch(e){if(sharing)b.abortShare(token);else b.abortSave(token);throw e;}
 }
 export function isAndroidApk():boolean{return !!native();}
-export async function saveToDevice(blob:Blob,name:string):Promise<void>{if(native()){
+export async function saveToDevice(blob:Blob,name:string):Promise<void>{if(!blob.size)throw Error('Tệp trống, không thể lưu vào máy');if(native()){
  const next=queue.catch(()=>{}).then(()=>nativeTransfer(blob,name,false));queue=next;await next;return;
 }const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000);}
-export async function shareFromDevice(blob:Blob,name:string):Promise<void>{if(native()){
+export async function shareFromDevice(blob:Blob,name:string):Promise<void>{if(!blob.size)throw Error('Tệp trống, không thể chia sẻ');if(native()){
  const next=queue.catch(()=>{}).then(()=>nativeTransfer(blob,name,true));queue=next;await next;return;
 }const f=new File([blob],name,{type:blob.type});if(navigator.canShare?.({files:[f]})){await navigator.share({files:[f],title:'HNL Mark'});return;}
  throw Error('Thiết bị không hỗ trợ chia sẻ trực tiếp. Hãy dùng Lưu vào máy.');}

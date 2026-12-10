@@ -31,3 +31,14 @@ assert 'pendingScanCaptureUri' in native and 'FileProvider.getUriForFile' in nat
 assert 'pendingScanCaptureFile.length()>0' in native
 assert 'hnlmark_scan_capture' in xml
 print('PASS TEST39 source: reversible 7-day trash, serial code, real native camera fallback, physical CCCD size')
+
+# A failed stamped write must never publish the uncommitted derivative.
+capture=app.split('const handleCapturePhoto = async')[1].split('const handleSaveVideo')[0]
+assert capture.index('await storeMedia(newPhoto)')<capture.index('await storeMedia(derived)')<capture.index('item=derived;')<capture.index('setMediaItems(')
+assert 'URL.revokeObjectURL(derived.url);throw error' in capture
+single=storage.split('export async function storeMedia(')[1].split('export async function storeMediaBatchNew')[0]
+assert 'if(!blob.size)throw' in single and 'if(item.stampedBlob&&!item.stampedBlob.size)throw' in single
+assert 'tr.onabort=()=>reject' in single and 'tr.oncomplete=()=>resolve()' in single
+bridge=read('studio-ui/src/services/deviceBridge.ts')
+assert bridge.count('if(!blob.size)throw')==2
+print('PASS single-media commit gate, abort handling, and empty save/share guards (source contract)')

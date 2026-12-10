@@ -17,8 +17,17 @@ function openDb():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{
 
 export async function storeMedia(item:MediaItem):Promise<void>{
  const db=await openDb();try{const blob=item.rawBlob || (await (await fetch(item.url)).blob());
+ if(!blob.size)throw Error('Tệp gốc không có dữ liệu; không ghi vào thư viện');
+ if(item.stampedBlob&&!item.stampedBlob.size)throw Error('Tệp có dấu không có dữ liệu; không ghi đè bản đã lưu');
  const meta={...item,url:'',rawBlob:undefined,stampedBlob:undefined};
- await new Promise<void>((resolve,reject)=>{const tr=db.transaction(STORE,'readwrite');tr.objectStore(STORE).put({id:item.id,meta,blob,stampedBlob:item.stampedBlob});tr.oncomplete=()=>resolve();tr.onerror=()=>reject(tr.error);});}finally{db.close();}
+ await new Promise<void>((resolve,reject)=>{
+  const tr=db.transaction(STORE,'readwrite');
+  tr.oncomplete=()=>resolve();
+  tr.onabort=()=>reject(tr.error||Error('Giao dịch lưu ảnh/video bị hủy; dữ liệu đã lưu trước đó được giữ nguyên'));
+  tr.onerror=()=>{}; // wait for transaction abort, not an individual request
+  try{tr.objectStore(STORE).put({id:item.id,meta,blob,stampedBlob:item.stampedBlob});}
+  catch(error){try{tr.abort();}catch{}reject(error);}
+ });}finally{db.close();}
 }
 /** All-or-nothing import. Never overwrite an existing photo/video ID. */
 export async function storeMediaBatchNew(items:MediaItem[]):Promise<void>{

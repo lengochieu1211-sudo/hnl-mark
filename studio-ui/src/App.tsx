@@ -224,8 +224,12 @@ export default function App() {
       if(!isRenderableStamp(config.templateId))throw Error('Mẫu dấu không có bộ xuất. Ảnh gốc vẫn được giữ.');
       if(!newPhoto.rawBlob)throw Error('Không có ảnh gốc để tạo dấu');
       const stamped=await createTimemarkPhoto(newPhoto.rawBlob,mediaWatermarkConfig(config,newPhoto),mediaStampCode(config.templateId,newPhoto),newPhoto.orientationDeg||0,newPhoto.edits);
-      item={...newPhoto,stampedBlob:stamped,isStamped:config.templateId!=='none',url:URL.createObjectURL(stamped)};
-      await storeMedia(item);
+      if(!stamped.size)throw Error('Ảnh có dấu không có dữ liệu');
+      // Publish the derived preview only after its bytes have been committed.
+      const derived={...newPhoto,stampedBlob:stamped,isStamped:config.templateId!=='none',url:URL.createObjectURL(stamped)};
+      try{await storeMedia(derived);}
+      catch(error){URL.revokeObjectURL(derived.url);throw error;}
+      item=derived;
     }catch(e){
       alert('Ảnh gốc đã được giữ trong Thư viện HNL nhưng CHƯA lưu ảnh có dấu: '+String(e));
     }
