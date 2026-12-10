@@ -6,7 +6,9 @@ import {storeMediaBatchNew} from './mediaStorage';
 import {mediaExtension,stampedArchiveMime} from './mediaExtensions';
 interface Entry {name:string;mime:string;size:number;stampedName?:string;sourceIsStamped?:boolean;meta:Omit<MediaItem,'rawBlob'|'stampedBlob'|'url'>}
 const MAX_ARCHIVE_BYTES=512*1024*1024;
+const MAX_ARCHIVE_ITEMS=300;
 export async function createProjectZip(items:MediaItem[]):Promise<Blob>{
+ if(!items.length||items.length>MAX_ARCHIVE_ITEMS)throw Error('Mỗi ZIP sao lưu cần từ 1 đến 300 ảnh/video. Hãy chọn từng nhóm trong thư viện.');
  const zip=new JSZip();const manifest:{app:string,format:number,createdAt:string,items:Entry[]}={app:'HNLMark',format:1,createdAt:new Date().toISOString(),items:[]};let total=0;
  for(const item of items){const blob=item.rawBlob||await(await fetch(item.url)).blob();if(!blob.size)throw Error('Ảnh/video gốc trống: '+item.title);
  total+=blob.size;if(total>MAX_ARCHIVE_BYTES)throw Error('Dự án vượt 512MB, hãy chia ra các ZIP nhỏ để không tràn bộ nhớ.');
@@ -22,13 +24,15 @@ export async function createProjectZip(items:MediaItem[]):Promise<Blob>{
  zip.file(name,blob,{compression:'STORE'});manifest.items.push({name,mime:blob.type,size:blob.size,stampedName,sourceIsStamped:item.kind==='video'&&item.isStamped===true&&!stampedBlob,meta:{...meta,timemarkCode:mediaTimemarkCode(item)}});
  }
  zip.file('manifest.json',JSON.stringify(manifest,null,2));
- return zip.generateAsync({type:'blob',compression:'STORE'});
+ const archive=await zip.generateAsync({type:'blob',compression:'STORE'});
+ if(archive.size>MAX_ARCHIVE_BYTES)throw Error('ZIP vượt 512 MB sau đóng gói. Hãy chọn nhóm ảnh/video nhỏ hơn.');
+ return archive;
 }
 export async function restoreProjectZip(zipBlob:Blob):Promise<MediaItem[]>{
  if(zipBlob.size>MAX_ARCHIVE_BYTES)throw Error('ZIP vượt giới hạn 512MB');
  const zip=await JSZip.loadAsync(zipBlob);const file=zip.file('manifest.json');if(!file)throw Error('Không phải bản sao lưu HNL Mark (thiếu manifest)');
  const manifest=JSON.parse(await file.async('string')) as {app:string;format:number;items:Entry[]};
- if(manifest.app!=='HNLMark'||manifest.format!==1||!Array.isArray(manifest.items)||manifest.items.length>300)throw Error('Cấu trúc dự án không hợp lệ');
+ if(manifest.app!=='HNLMark'||manifest.format!==1||!Array.isArray(manifest.items)||manifest.items.length>MAX_ARCHIVE_ITEMS)throw Error('Cấu trúc dự án không hợp lệ');
  const prepared:MediaItem[]=[];let sum=0;
  for(const entry of manifest.items){
  if(!/^media\/\d{4}\.(jpg|jpeg|png|webp|heic|heif|avif|gif|mp4|webm|mov|m4v|3gp|ogv)$/.test(entry.name))throw Error('Tên tệp không hợp lệ');

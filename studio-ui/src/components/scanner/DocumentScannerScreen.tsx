@@ -755,18 +755,29 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const deletePage=async(id:string)=>{if(!window.confirm('Xóa ảnh quét này khỏi thư viện scan? Không ảnh hưởng ảnh trong Thư viện HNL khác.'))return;
   await task('Đang xóa bản scan…',async()=>{await removeScan(id);setPages(prev=>prev.filter(p=>p.id!==id));setSelection(old=>old.filter(x=>x!==id));if(editingId===id)setEditingId(null);});
  };
- const backupScans=async()=>await task('Đang tạo ZIP sao lưu scan…',async()=>{
-   const zip=new JSZip(),data={format:'hnlmark-scan-backup-v1',folders,pages:pages.map(({original,processed,...rest})=>({...rest,originalPath:`original/${rest.id}.bin`,processedPath:processed?`processed/${rest.id}.jpg`:null,originalType:original.type}))};
-   zip.file('manifest.json',JSON.stringify(data));for(const p of pages){zip.file(`original/${p.id}.bin`,p.original);if(p.processed)zip.file(`processed/${p.id}.jpg`,p.processed);}
-   await saveToDevice(await zip.generateAsync({type:'blob',compression:'STORE'}),`HNLMark_Scan_Backup_${Date.now()}.zip`);setNotice('Đã lưu ZIP sao lưu ảnh gốc và bản scan.');
+ const MAX_SCAN_BACKUP_PAGES=80,MAX_SCAN_BACKUP_BYTES=250*1024*1024,MAX_SCAN_ORIGINAL_BYTES=35*1024*1024;
+ const backupScans=async(selectedOnly=false)=>await task('Đang tạo ZIP sao lưu scan…',async()=>{
+   const targets=selectedOnly?chosen:pages;
+   if(!targets.length||targets.length>MAX_SCAN_BACKUP_PAGES)throw Error('Mỗi ZIP sao lưu cần từ 1 đến 80 trang. Hãy chọn từng nhóm trang rồi dùng Sao lưu trang chọn.');
+   let total=0;
+   for(const p of targets){
+    if(!p.original.size||p.original.size>MAX_SCAN_ORIGINAL_BYTES)throw Error('Ảnh gốc rỗng hoặc vượt 35 MB: '+p.name+'. Hãy lưu riêng ảnh gốc trước khi tiếp tục.');
+    total+=p.original.size+(p.processed?.size||0);
+    if(total>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt 250 MB. Hãy chọn ít trang hơn.');
+   }
+   const zip=new JSZip(),data={format:'hnlmark-scan-backup-v1',folders,pages:targets.map(({original,processed,...rest})=>({...rest,originalPath:`original/${rest.id}.bin`,processedPath:processed?`processed/${rest.id}.jpg`:null,originalType:original.type}))};
+   zip.file('manifest.json',JSON.stringify(data));for(const p of targets){zip.file(`original/${p.id}.bin`,p.original);if(p.processed)zip.file(`processed/${p.id}.jpg`,p.processed);}
+   const archive=await zip.generateAsync({type:'blob',compression:'STORE'});
+   if(archive.size>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt 250 MB sau đóng gói. Hãy chọn ít trang hơn.');
+   await saveToDevice(archive,`HNLMark_Scan_Backup_${Date.now()}.zip`);setNotice(`Đã lưu ZIP sao lưu ${targets.length}/${pages.length} trang, gồm ảnh gốc và bản scan.`);
  });
  const restoreScans=async(file:File)=>await task('Đang kiểm tra bản sao lưu…',async()=>{
-  if(file.size>250*1024*1024)throw Error('ZIP vượt giới hạn khôi phục 250 MB');
+  if(file.size>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt giới hạn khôi phục 250 MB');
   const zip=await JSZip.loadAsync(file);const manifestFile=zip.file('manifest.json');if(!manifestFile)throw Error('Không có manifest.json của HNL Mark Scan');
   const parsed=JSON.parse(await manifestFile.async('string')) as {
     format:string;folders:ScanFolder[];pages:Array<Omit<ScanPage,'original'|'processed'>&{originalPath:string;processedPath:string|null;originalType:string}>;
   };
-  if(parsed.format!=='hnlmark-scan-backup-v1'||!Array.isArray(parsed.pages)||!Array.isArray(parsed.folders)||parsed.pages.length>80)throw Error('Bản sao lưu scan không hợp lệ');
+  if(parsed.format!=='hnlmark-scan-backup-v1'||!Array.isArray(parsed.pages)||!Array.isArray(parsed.folders)||parsed.pages.length>MAX_SCAN_BACKUP_PAGES)throw Error('Bản sao lưu scan không hợp lệ');
   const folderMap=new Map<string,string>(),newFolders:ScanFolder[]=[];
   for(const folder of parsed.folders){const id=newScanId();folderMap.set(folder.id,id);newFolders.push({id,name:String(folder.name).slice(0,70),createdAt:Date.now()});}
   const restoredPageIds=new Map<string,string>();
@@ -778,8 +789,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   for(const page of parsed.pages){
    if(!/^original\/[\w-]+\.bin$/.test(page.originalPath)||page.processedPath&&!/^processed\/[\w-]+\.jpg$/.test(page.processedPath))throw Error('Đường dẫn ZIP không hợp lệ');
    const src=zip.file(page.originalPath);if(!src)throw Error('Thiếu ảnh gốc trong ZIP');
-   const raw=await src.async('blob');if(raw.size>35*1024*1024)throw Error('Một ảnh vượt giới hạn 35 MB');
-   restoredBytes+=raw.size;if(restoredBytes>250*1024*1024)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
+   const raw=await src.async('blob');if(raw.size>MAX_SCAN_ORIGINAL_BYTES)throw Error('Một ảnh vượt giới hạn 35 MB');
+   restoredBytes+=raw.size;if(restoredBytes>MAX_SCAN_BACKUP_BYTES)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
    const original=new Blob([raw],{type:page.originalType?.startsWith('image/')?page.originalType:'image/jpeg'});
    let processed:Blob|undefined;const p=page.processedPath&&zip.file(page.processedPath);
    if(page.processedPath&&!p)throw Error('Thiếu ảnh đã quét trong ZIP');
@@ -789,7 +800,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     const jpegData=await p.async('blob');processed=new Blob([jpegData],{type:'image/jpeg'});
     restoredBytes+=processed.size;
    }
-   if(restoredBytes>250*1024*1024)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
+   if(restoredBytes>MAX_SCAN_BACKUP_BYTES)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
    const corners=(page.corners&&Array.isArray(page.corners)&&page.corners.length===4&&validCorners(page.corners)?page.corners:emptyCorners());
    const newPage:ScanPage={id:restoredPageIds.get(page.id)!,folderId:folderMap.get(page.folderId)||'',name:tidy(page.name),original,processed,
     filter:FILTERS.some(x=>x.id===page.filter)?page.filter:'color',corners,
@@ -1110,6 +1121,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      <h2 className="text-sm font-semibold flex gap-2 items-center"><Folder size={18} className="text-[#E2B74B]"/>An toàn và sao lưu</h2>
      <details className="group/help text-[11px] text-[#94A3B8]"><summary className="list-none [&::-webkit-details-marker]:hidden flex min-h-8 items-center gap-1.5 cursor-pointer text-[#E2B74B]"><ChevronRight size={16} strokeWidth={2.25} aria-hidden="true" className="shrink-0 transition-transform duration-200 group-open/help:rotate-90"/>Lưu ý an toàn dữ liệu</summary><p className="mt-1">Dữ liệu scan lưu trong máy; hãy sao lưu ZIP trước khi xóa dữ liệu hoặc gỡ APK. Không tự gửi tài liệu lên đám mây.</p></details>
      <div className="grid grid-cols-2 gap-2"><button disabled={working||!pages.length} onClick={()=>void backupScans()} className="min-h-10 rounded-lg bg-[#17253D] flex items-center justify-center gap-2 text-xs disabled:opacity-40"><Download size={16}/>Sao lưu ZIP</button>
+     <button disabled={working||!chosen.length} onClick={()=>void backupScans(true)} className="min-h-10 rounded-lg bg-[#17253D] flex items-center justify-center gap-2 text-xs disabled:opacity-40"><Download size={16}/>Sao lưu trang chọn ({chosen.length})</button>
        <button disabled={working} onClick={()=>restoreInput.current?.click()} className="min-h-10 rounded-lg bg-[#17253D] flex items-center justify-center gap-2 text-xs"><Upload size={16}/>Khôi phục ZIP</button></div>
      <input ref={restoreInput} hidden type="file" accept=".zip,application/zip" onChange={e=>{const f=e.target.files?.[0];if(f)void restoreScans(f);e.currentTarget.value='';}}/>
    </div>
