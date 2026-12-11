@@ -481,7 +481,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         if(i<count-1)await new Promise(resolve=>window.setTimeout(resolve,230));
       }
       // Quiet success: only the camera shutter flash and updated thumbnail signal a saved photo.
-      }finally{if(flashTrackRef.current)await releaseFlash();photoCaptureLock.current=false;setIsPhotoCapturing(false);}
+      }catch(error){triggerTransientToast('Chụp hoặc lưu ảnh chưa hoàn tất: '+String(error));}
+      finally{if(flashTrackRef.current)await releaseFlash();photoCaptureLock.current=false;setIsPhotoCapturing(false);}
       return;
     }
     if(isFinalizing||isRecordingStarting||startPendingRef.current)return;
