@@ -461,6 +461,7 @@ export default function App() {
             isLandscapeViewport={isLandscapeViewport}
             onCloseCamera={() => setRoute('home')}
             onOpenLibrary={() => {setReviewMediaId(mediaItems[0]?.id||'');setRoute('review');}}
+            captureBlocked={!!recoveryItem}
             onCapturePhoto={handleCapturePhoto}
             onSaveVideo={handleSaveVideo}
             onShareMedia={(item) => openExportSheet([item])}

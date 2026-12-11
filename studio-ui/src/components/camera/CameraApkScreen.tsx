@@ -55,6 +55,7 @@ interface CameraApkScreenProps {
   recentMedia: MediaItem[];
   onCloseCamera: () => void;
   onOpenLibrary: () => void;
+  captureBlocked?: boolean;
   onCapturePhoto: (item: MediaItem) => Promise<void>;
   onSaveVideo: (item: MediaItem) => Promise<void>;
   onShareMedia: (item: MediaItem) => void;
@@ -76,6 +77,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   recentMedia,
   onCloseCamera,
   onOpenLibrary,
+  captureBlocked = false,
   onCapturePhoto,
   onSaveVideo,
   onShareMedia,
@@ -432,6 +434,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     await new Promise(resolve=>window.setTimeout(resolve,250));
   };
   const handleShutterPress = async () => {
+    if(captureBlocked)return; // Do not allocate another capture behind the recovery dialog.
     const live=liveRef.current;
     if(!cameraReady||!live||live.readyState<2){triggerTransientToast('Camera chưa sẵn sàng; kiểm tra quyền truy cập.');return;}
     if(mode==='photo'){
