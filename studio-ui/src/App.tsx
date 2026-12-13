@@ -357,6 +357,9 @@ export default function App() {
         const old=m.url;window.setTimeout(()=>URL.revokeObjectURL(old),10000);
       }
       return {...m,timemarkCode:mediaTimemarkCode(m),watermarkOverride:{...m.watermarkOverride,...patch},
+        // An imported video derivative is not a burned-in original. The guard
+        // above still prevents changing camera video with an irreversibly baked stamp.
+        isStamped:m.kind==='video'?false:m.isStamped,
         stampedBlob:undefined,stampedConfig:undefined,url};
     });
   };
@@ -663,8 +666,9 @@ export default function App() {
         targetItems={exportTargetItems}
         watermarkConfig={watermarkConfig}
         onStampedMedia={async(item,stamped,stampConfig)=>{
-          const updated={...item,stampedBlob:stamped,isStamped:true,stampedConfig:stampConfig,url:URL.createObjectURL(stamped)};
-          await storeMedia(updated);
+          const updated={...item,stampedBlob:stamped,isStamped:false,stampedConfig:stampConfig,url:URL.createObjectURL(stamped)};
+          try{await storeMedia(updated);}
+          catch(error){URL.revokeObjectURL(updated.url);throw error;}
           setMediaItems(old=>old.map(m=>m.id===item.id?updated:m));
         }}
         onClose={() => setExportSheetOpen(false)}

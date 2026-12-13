@@ -126,7 +126,7 @@ export interface MediaItem {
   stampedBlob?: Blob;
   /** Configuration used to render a separately stored imported-video stamp. */
   stampedConfig?: WatermarkConfig;
-  /** True only when video frames were actually encoded with the watermark. */
+  /** Video: true only when rawBlob itself contains a baked-in watermark, not a separate derivative. Photos retain their existing stamp-status meaning. */
   isStamped?: boolean;
   captureWatermark?: WatermarkConfig;
   orientationDeg?: OrientationDeg;
