@@ -336,6 +336,38 @@ export default function App() {
     });
   };
 
+  // The export sheet owns a snapshot. Never commit a derivative over a newer
+  // edit or a deleted/restored item, even if the ID is the same.
+  const persistStampedVideo=async(item:MediaItem,stamped:Blob,stampConfig:WatermarkConfig)=>{
+    const id=item.id;
+    const current=()=>pendingMediaRef.current.get(id)||mediaSnapshotRef.current.find(m=>m.id===id);
+    const stillCurrent=()=>!deletingMediaIdsRef.current.has(id)&&current()===item;
+    const stale=()=>Error('Video đã thay đổi hoặc chuyển vào thùng rác. Hãy mở lại Lưu & Chia sẻ.');
+    if(item.kind!=='video'||!item.rawBlob?.size||!stamped.size)throw Error('Video gốc hoặc bản có dấu không có dữ liệu.');
+    if(!stillCurrent())throw stale();
+    const before=mediaWriteQueueRef.current.get(id)||Promise.resolve();
+    let accepted=false;
+    let failure:{error:unknown}|undefined;
+    // Register synchronously so deletion waits for an in-flight derivative.
+    const write=before.then(async()=>{
+      if(!stillCurrent())return;
+      const updated={...item,stampedBlob:stamped,isStamped:false,stampedConfig:stampConfig,url:URL.createObjectURL(stamped)};
+      try{await storeMedia(updated);}
+      catch(error){URL.revokeObjectURL(updated.url);failure={error};return;}
+      if(!stillCurrent()){URL.revokeObjectURL(updated.url);return;}
+      pendingMediaRef.current.set(id,updated);
+      mediaSnapshotRef.current=mediaSnapshotRef.current.map(m=>m.id===id?updated:m);
+      setMediaItems(old=>old.map(m=>m.id===id?updated:m));
+      setExportTargetItems(old=>old.map(m=>m===item?updated:m));
+      window.setTimeout(()=>URL.revokeObjectURL(item.url),10000);
+      accepted=true;
+    });
+    mediaWriteQueueRef.current.set(id,write);
+    await write;
+    if(failure)throw failure.error;
+    if(!accepted)throw stale();
+  };
+
   /** Per-photo settings must be persisted on that item's own record, never in
    * the global template. Keep captured original source and undo stale stamps. */
   const updateSelectedStampConfig=(patch:Partial<WatermarkConfig>)=>{
@@ -665,12 +697,7 @@ export default function App() {
         isOpen={exportSheetOpen}
         targetItems={exportTargetItems}
         watermarkConfig={watermarkConfig}
-        onStampedMedia={async(item,stamped,stampConfig)=>{
-          const updated={...item,stampedBlob:stamped,isStamped:false,stampedConfig:stampConfig,url:URL.createObjectURL(stamped)};
-          try{await storeMedia(updated);}
-          catch(error){URL.revokeObjectURL(updated.url);throw error;}
-          setMediaItems(old=>old.map(m=>m.id===item.id?updated:m));
-        }}
+        onStampedMedia={persistStampedVideo}
         onClose={() => setExportSheetOpen(false)}
       />
 
