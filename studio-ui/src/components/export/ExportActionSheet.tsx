@@ -9,8 +9,8 @@ import {stampImportedVideo} from '../../services/importedVideoStamp';
 import {saveToDevice,shareFromDevice} from '../../services/deviceBridge';
 import {createProjectZip} from '../../services/projectBackup';
 import {mediaExtension} from '../../services/mediaExtensions';
-interface Props {isOpen:boolean;targetItems:MediaItem[];onClose:()=>void;watermarkConfig:WatermarkConfig;onRestoreBackup?:(file:File)=>Promise<void>;onStampedMedia?:(item:MediaItem,stamped:Blob,config:WatermarkConfig)=>Promise<void>}
-export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,watermarkConfig,onRestoreBackup,onStampedMedia})=>{
+interface Props {isOpen:boolean;targetItems:MediaItem[];onClose:()=>void;watermarkConfig:WatermarkConfig;onRestoreBackup?:(file:File)=>Promise<void>;onStampedMedia?:(item:MediaItem,stamped:Blob,config:WatermarkConfig)=>Promise<MediaItem>;onValidateVideo?:(item:MediaItem)=>void}
+export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,watermarkConfig,onRestoreBackup,onStampedMedia,onValidateVideo})=>{
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(false);
  const [advanced,setAdvanced]=useState(false);
  const picker=useRef<HTMLInputElement>(null);
@@ -38,20 +38,23 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
    if(targetItems.length!==1)throw Error('Vui lòng chọn một ảnh hoặc video.');
    const it=targetItems[0];
    let blob:Blob;
+   let validatedItem=it;
    if(it.kind==='video'){
+     onValidateVideo?.(it);
      const cfg=mediaWatermarkConfig({...watermarkConfig,...it.watermarkOverride},it);
+     const code=mediaStampCode(cfg.templateId,it);
      if(it.isStamped&&!it.stampedBlob){ // Camera source frames were stamped while recording.
        blob=await getBlob(it);
-     }else if(it.stampedBlob&&it.stampedConfig&&JSON.stringify({...it.stampedConfig,dateTimeIso:it.stampedConfig.autoTime?'':it.stampedConfig.dateTimeIso})===JSON.stringify({...cfg,dateTimeIso:cfg.autoTime?'':cfg.dateTimeIso})){
+     }else if(it.stampedBlob?.size&&it.stampedConfig&&it.stampedCode===code&&!!cfg.dateTimeIso&&JSON.stringify(it.stampedConfig)===JSON.stringify(cfg)){
        blob=it.stampedBlob;
      }else{
        // Imported video: decode, play and re-encode stamped frames, never modify the source.
        setMessage('Đang phát và chèn dấu vào video… 0%');
        const controller=new AbortController();exportAbort.current=controller;
        try{
-         blob=await stampImportedVideo(await getBlob(it),cfg,mediaStampCode(cfg.templateId,it),pct=>setMessage(pct>=0?`Đang chèn dấu video… ${pct}%`:`Đang chèn dấu video… ${Math.abs(pct)} giây`),controller.signal);
+         blob=await stampImportedVideo(await getBlob(it),cfg,code,pct=>setMessage(pct>=0?`Đang chèn dấu video… ${pct}%`:`Đang chèn dấu video… ${Math.abs(pct)} giây`),controller.signal);
          if(controller.signal.aborted)throw Error('Đã hủy xử lý video.');
-         await onStampedMedia?.(it,blob,cfg);
+         if(onStampedMedia)validatedItem=await onStampedMedia(it,blob,cfg);
        }finally{exportAbort.current=null;}
      }
    }else{
@@ -61,6 +64,7 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
      // another template, date/time or edit state. Never export stale pixels.
      blob=await createTimemarkPhoto(await getBlob(it),cfg,mediaStampCode(cfg.templateId,it),it.orientationDeg||0,it.edits);
    }
+   if(it.kind==='video')onValidateVideo?.(validatedItem);
    const extension=it.kind==='video'?(blob.type.includes('mp4')?'mp4':'webm'):'jpg';
    const filename=`HNLMark_Timemark_${Date.now()}.${extension}`;
    if(sharing)await shareFromDevice(blob,filename);

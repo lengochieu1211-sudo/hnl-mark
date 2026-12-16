@@ -40,7 +40,7 @@ function race(){
  const state={writes:[],revoked:[],items:[item],targets:[item],fail:false,hold:null};
  const pendingMediaRef={current:new Map()},mediaSnapshotRef={current:[item]},mediaWriteQueueRef={current:new Map()},deletingMediaIdsRef={current:new Set()};
  const mod={exports:{}};
- vm.runInNewContext(hc,{module:mod,pendingMediaRef,mediaSnapshotRef,mediaWriteQueueRef,deletingMediaIdsRef,
+ vm.runInNewContext(hc,{module:mod,pendingMediaRef,mediaSnapshotRef,mediaWriteQueueRef,deletingMediaIdsRef,mediaStampCode:()=> 'CODE',
    storeMedia:async v=>{state.writes.push(v);if(state.hold)await state.hold;if(state.fail)throw Error('quota');},
    setMediaItems:f=>state.items=f(state.items),setExportTargetItems:f=>state.targets=f(state.targets),
    URL:{createObjectURL:()=> 'blob:derived',revokeObjectURL:u=>state.revoked.push(u)},window:{setTimeout(){}}});
@@ -66,4 +66,51 @@ function race(){
  const pending=f.save(f.item,derived,cfg);const failed=assert.rejects(pending);f.edit();unblock();await failed;assert.equal(f.state.writes.length,0);
  const g=race();g.mediaSnapshotRef.current=[{...g.item}];await assert.rejects(g.save(g.item,derived,cfg));assert.equal(g.state.writes.length,0);
  console.log('PASS queued video derivative: stale metadata, deletion before/during write, restored identity, quota failure, ordered write');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+
+ // Execute real metadata revision and export paths with controlled synthetic files.
+const ms=src.indexOf('  const handleUpdateMediaMetadata ='),me=src.indexOf('  const handleDeleteItems',ms);
+assert.ok(ms>=0&&me>ms);
+const mc=ts.transpileModule(src.slice(ms,me)+'\nmodule.exports=handleUpdateMediaMetadata;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+function metadata(item,patch){
+ let result=item;
+ const mod={exports:{}};
+ vm.runInNewContext(mc,{module:mod,mediaTimemarkCode:()=> 'STABLE',persistMediaRevision:(id,fn)=>{assert.equal(id,item.id);result=fn(item);},URL:{createObjectURL:b=>{assert.equal(b,raw);return 'blob:original'},revokeObjectURL(){}},window:{setTimeout(){}}});
+ mod.exports(item.id,patch);return result;
+}
+const edited=metadata({...imported,photoCode:'OLD',stampedCode:'OLD'},{photoCode:'NEW',createdAt:'2026-12-16T08:00:00',location:'A',coordinates:'1,2',customNote:'B'});
+assert.equal(edited.rawBlob,raw);assert.equal(edited.stampedBlob,undefined);assert.equal(edited.stampedConfig,undefined);assert.equal(edited.stampedCode,undefined);
+assert.equal(edited.isStamped,false);assert.equal(edited.url,'blob:original');assert.equal(edited.timemarkCode,'STABLE');
+assert.equal(edited.watermarkOverride.dateTimeIso,'2026-12-16T08:00:00');assert.equal(edited.watermarkOverride.autoTime,false);
+assert.equal(edited.watermarkOverride.locationText,'A');assert.equal(edited.watermarkOverride.coordinates,'1,2');assert.equal(edited.watermarkOverride.customNote,'B');
+assert.equal(metadata(imported,{title:'Renamed'}).stampedBlob,derived);
+const baked={...imported,stampedBlob:undefined,captureWatermark:{templateId:'timemark'}};
+const bakedEdited=metadata(baked,{location:'B'});
+assert.equal(bakedEdited.rawBlob,raw);assert.equal(bakedEdited.isStamped,true);assert.equal(bakedEdited.captureWatermark,baked.captureWatermark);
+const exportSrc=fs.readFileSync(path.join(root,'studio-ui/src/components/export/ExportActionSheet.tsx'),'utf8');
+const es=exportSrc.indexOf(' const saveStamped='),ee=exportSrc.indexOf(' const backup=',es);
+assert.ok(es>=0&&ee>es);
+const ec=ts.transpileModule(exportSrc.slice(es,ee)+'\nmodule.exports=saveStamped;', {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+function exporter(item,cfg,{stale=false,staleAfter=false}={}){
+ let current=item,checks=0;
+ const state={renders:0,saves:0,shares:0,commits:0};
+ const mod={exports:{}};
+ vm.runInNewContext(ec,{module:mod,targetItems:[item],watermarkConfig:cfg,mediaWatermarkConfig:c=>c,mediaStampCode:()=> 'CODE',
+   run:task=>task(),getBlob:async i=>i.rawBlob,AbortController,exportAbort:{current:null},setMessage(){},
+   onValidateVideo:i=>{checks++;if(stale||i!==current||(staleAfter&&checks>1))throw Error('stale')},
+   stampImportedVideo:async()=>{state.renders++;return derived},
+   onStampedMedia:async(i,b,c)=>{state.commits++;current={...i,stampedBlob:b,stampedConfig:c,stampedCode:'CODE'};return current},
+   saveToDevice:async()=>{state.saves++},shareFromDevice:async()=>{state.shares++}});
+ return {save:mod.exports,state};
+}
+(async()=>{
+ const cfg={templateId:'timemark',autoTime:true,dateTimeIso:'2026-12-16T08:00:00'};
+ const cached={...imported,isStamped:false,stampedConfig:cfg,stampedCode:'CODE'};
+ const a=exporter(cached,cfg);await a.save(false);assert.equal(a.state.renders,0);assert.equal(a.state.saves,1);
+ const b=exporter(cached,{...cfg,dateTimeIso:'2026-12-16T08:00:01'});await b.save(false);assert.equal(b.state.renders,1);assert.equal(b.state.commits,1);assert.equal(b.state.saves,1);
+ const c=exporter({...cached,stampedCode:undefined},cfg);await c.save(true);assert.equal(c.state.renders,1);assert.equal(c.state.shares,1);
+ const d=exporter(cached,cfg,{stale:true});await assert.rejects(d.save(false),/stale/);assert.equal(d.state.saves,0);
+ const e=exporter(cached,cfg,{staleAfter:true});await assert.rejects(e.save(true),/stale/);assert.equal(e.state.shares,0);
+ const f=exporter(baked,cfg);await f.save(false);assert.equal(f.state.renders,0);assert.equal(f.state.saves,1);
+ console.log('PASS metadata and cached video export: invalidate derivative, stable code, baked raw preserved, time/code match, stale export rejected');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -346,12 +346,12 @@ export default function App() {
     if(item.kind!=='video'||!item.rawBlob?.size||!stamped.size)throw Error('Video gốc hoặc bản có dấu không có dữ liệu.');
     if(!stillCurrent())throw stale();
     const before=mediaWriteQueueRef.current.get(id)||Promise.resolve();
-    let accepted=false;
+    let accepted:MediaItem|undefined;
     let failure:{error:unknown}|undefined;
     // Register synchronously so deletion waits for an in-flight derivative.
     const write=before.then(async()=>{
       if(!stillCurrent())return;
-      const updated={...item,stampedBlob:stamped,isStamped:false,stampedConfig:stampConfig,url:URL.createObjectURL(stamped)};
+      const updated={...item,stampedBlob:stamped,isStamped:false,stampedConfig:stampConfig,stampedCode:mediaStampCode(stampConfig.templateId,item),url:URL.createObjectURL(stamped)};
       try{await storeMedia(updated);}
       catch(error){URL.revokeObjectURL(updated.url);failure={error};return;}
       if(!stillCurrent()){URL.revokeObjectURL(updated.url);return;}
@@ -360,12 +360,13 @@ export default function App() {
       setMediaItems(old=>old.map(m=>m.id===id?updated:m));
       setExportTargetItems(old=>old.map(m=>m===item?updated:m));
       window.setTimeout(()=>URL.revokeObjectURL(item.url),10000);
-      accepted=true;
+      accepted=updated;
     });
     mediaWriteQueueRef.current.set(id,write);
     await write;
     if(failure)throw failure.error;
     if(!accepted)throw stale();
+    return accepted;
   };
 
   /** Per-photo settings must be persisted on that item's own record, never in
@@ -392,7 +393,7 @@ export default function App() {
         // An imported video derivative is not a burned-in original. The guard
         // above still prevents changing camera video with an irreversibly baked stamp.
         isStamped:m.kind==='video'?false:m.isStamped,
-        stampedBlob:undefined,stampedConfig:undefined,url};
+        stampedBlob:undefined,stampedConfig:undefined,stampedCode:undefined,url};
     });
   };
   const selectedStampConfig=activeMedia?{
@@ -434,6 +435,29 @@ export default function App() {
           next.url=URL.createObjectURL(m.rawBlob);
           const previousUrl=m.url;
           window.setTimeout(()=>URL.revokeObjectURL(previousUrl),10000);
+        }
+      }
+      // A separately encoded video is editable; burned-in camera pixels are not.
+      if(m.kind==='video'&&(!m.isStamped||!!m.stampedBlob)){
+        const changed=(['createdAt','location','coordinates','customNote','photoCode'] as const)
+          .some(key=>patch[key]!==undefined&&patch[key]!==m[key]);
+        if(changed){
+          const stampMetadata={
+            ...(patch.createdAt?{dateTimeIso:patch.createdAt,autoTime:false}:{}),
+            ...(patch.location!==undefined?{locationText:patch.location}:{}),
+            ...(patch.coordinates!==undefined?{coordinates:patch.coordinates}:{}),
+            ...(patch.customNote!==undefined?{customNote:patch.customNote}:{})};
+          next.timemarkCode=mediaTimemarkCode(m);
+          next.watermarkOverride={...m.watermarkOverride,...stampMetadata};
+          next.isStamped=false;
+          next.stampedBlob=undefined;
+          next.stampedConfig=undefined;
+          next.stampedCode=undefined;
+          if(m.rawBlob&&m.stampedBlob){
+            next.url=URL.createObjectURL(m.rawBlob);
+            const previousUrl=m.url;
+            window.setTimeout(()=>URL.revokeObjectURL(previousUrl),10000);
+          }
         }
       }
       return next;
@@ -698,6 +722,11 @@ export default function App() {
         targetItems={exportTargetItems}
         watermarkConfig={watermarkConfig}
         onStampedMedia={persistStampedVideo}
+        onValidateVideo={item=>{
+          const current=pendingMediaRef.current.get(item.id)||mediaSnapshotRef.current.find(m=>m.id===item.id);
+          if(deletingMediaIdsRef.current.has(item.id)||current!==item)
+            throw Error('Video đã thay đổi hoặc chuyển vào thùng rác. Hãy mở lại Lưu & Chia sẻ.');
+        }}
         onClose={() => setExportSheetOpen(false)}
       />
 
