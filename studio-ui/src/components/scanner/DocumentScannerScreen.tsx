@@ -30,6 +30,7 @@ const AUTO_SCAN_LABELS:Record<ScannerAutoStatus,string>={
 const FILTERS:{id:ScanFilter;name:string}[]=[
  {id:'color',name:'Màu gốc'}, {id:'enhance',name:'Làm rõ'}, {id:'gray',name:'Thang xám'},
  {id:'bw',name:'Đen trắng'}, {id:'paper',name:'Giấy trắng'},
+ {id:'shadow',name:'Khử bóng'}, {id:'clean-paper',name:'Nền sáng giữ màu'},
 ];
 const tidy=(v:string)=>v.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,70)||'Tai_lieu';
 const fileStem=(v:string)=>tidy(v.replace(/\.[^.]+$/,''));

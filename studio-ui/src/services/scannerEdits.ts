@@ -72,3 +72,89 @@ export function adjustScanRgb(r:number,g:number,b:number,input?:Partial<ScanColo
  const pixel=(v:number)=>clamp((mid+(v-mid)*sat-127.5)*contrast+127.5,0,255)*bright;
  return [clamp(pixel(r),0,255),clamp(pixel(g),0,255),clamp(pixel(b),0,255)];
 }
+
+/** Opt-in document illumination correction after geometric rectification.
+ * Spatial background estimation from bright, nearly neutral samples.
+ * No external service, OCR, image generation or modification of the source file. */
+export type ScanIlluminationMode='shadow'|'clean-paper';
+const lum=(r:number,g:number,b:number)=>.2126*r+.7152*g+.0722*b;
+const abort= (signal?:AbortSignal)=>{if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');};
+const yieldUi=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+
+/** Estimates the upper neutral-paper percentile in fixed normalized tiles.
+ * Denser colored/photos and unreliable dark tiles cannot act as paper samples.
+ * Bilinear interpolation is confidence weighted; unknown areas fade to no-op.
+ * Upper-bound grid and sampling keep scratch memory independent of full size. */
+export async function correctScanIllumination(
+ pixels:Uint8ClampedArray,w:number,h:number,mode:ScanIlluminationMode,signal?:AbortSignal
+):Promise<Uint8ClampedArray>{
+ abort(signal);
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||pixels.length!==w*h*4)
+  throw Error('Sai kích thước dữ liệu ảnh khử bóng');
+ if(w<24||h<24)return pixels;
+ // Approximately 1/24 of the long edge; identical grid at preview/export scale.
+ const cols=Math.max(2,Math.round(24*w/Math.max(w,h))),rows=Math.max(2,Math.round(24*h/Math.max(w,h)));
+ const hist=new Uint16Array(cols*rows*64),samples=new Uint32Array(cols*rows),neutral=new Uint32Array(cols*rows);
+ const stride=Math.max(1,Math.floor(Math.max(w,h)/480));
+ let total=0,paper=0;
+ for(let y=0;y<h;y+=stride){
+  abort(signal);
+  const ty=Math.min(rows-1,Math.floor(y*rows/h));
+  for(let x=0;x<w;x+=stride){
+   const tx=Math.min(cols-1,Math.floor(x*cols/w)),tile=ty*cols+tx,i=(y*w+x)*4;
+   if(pixels[i+3]<250)continue;
+   total++;samples[tile]++;
+   const r=pixels[i],g=pixels[i+1],b=pixels[i+2],l=lum(r,g,b),spread=Math.max(r,g,b)-Math.min(r,g,b);
+   // Exclude deep ink and strong chroma; a moderately shadowed white sheet can still qualify.
+   if(l<62||spread>Math.min(42,15+l*.17))continue;
+   neutral[tile]++;paper++;hist[tile*64+Math.min(63,Math.floor(l/4))]++;
+  }
+  if(y%(32*stride)===0)await yieldUi();
+ }
+ // A primarily colored or very dark photograph is not reliable paper.
+ if(!total||paper/total<.42)return pixels;
+ const bg=new Float32Array(cols*rows),trust=new Float32Array(cols*rows);
+ for(let t=0;t<bg.length;t++){
+  const fraction=neutral[t]/Math.max(1,samples[t]);
+  if(neutral[t]<5||fraction<.24)continue;
+  const rank=Math.ceil(neutral[t]*.76);let acc=0,bin=0;
+  for(;bin<63;bin++){acc+=hist[t*64+bin];if(acc>=rank)break;}
+  const estimate=bin*4+2;
+  if(estimate<76)continue;
+  bg[t]=estimate;
+  trust[t]=clamp((fraction-.24)/.34,0,1);
+ }
+ const trusted=Array.from(trust).filter(v=>v>.4).length;
+ if(trusted<Math.max(3,bg.length*.3))return pixels;
+ const target=mode==='clean-paper'?248:237;
+ const strength=mode==='clean-paper'?1:.88;
+ const maxGain=mode==='clean-paper'?2:1.8;
+ // Precompute x interpolation indices, then use only four field samples/pixel.
+ const x0=new Uint16Array(w),x1=new Uint16Array(w),xf=new Float32Array(w);
+ for(let x=0;x<w;x++){
+  const g=clamp((x+.5)*cols/w-.5,0,cols-1);
+  x0[x]=Math.floor(g);x1[x]=Math.min(cols-1,x0[x]+1);xf[x]=g-x0[x];
+ }
+ for(let y=0;y<h;y++){
+  abort(signal);
+  const gy=clamp((y+.5)*rows/h-.5,0,rows-1),cy=Math.floor(gy),ny=Math.min(rows-1,cy+1),fy=gy-cy;
+  for(let x=0;x<w;x++){
+   const i=(y*w+x)*4;if(pixels[i+3]<250)continue;
+   const a=cy*cols+x0[x],b=cy*cols+x1[x],c=ny*cols+x0[x],d=ny*cols+x1[x],fx=xf[x];
+   const wa=(1-fy)*(1-fx)*trust[a],wb=(1-fy)*fx*trust[b],wc=fy*(1-fx)*trust[c],wd=fy*fx*trust[d],conf=wa+wb+wc+wd;
+   if(conf<.18)continue;
+   const field=(wa*bg[a]+wb*bg[b]+wc*bg[c]+wd*bg[d])/conf;
+   if(field>=target||field<76)continue;
+   const r=pixels[i],g=pixels[i+1],blue=pixels[i+2],l=lum(r,g,blue),high=Math.max(r,g,blue),spread=high-Math.min(r,g,blue);
+   // Avoid whitening dark letters, dark QR codes, photographs, or vivid stamps.
+   const ink=clamp((l/field-.16)/.52,0,1);
+   const chroma=1-.8*clamp((spread-15)/60,0,1);
+   const gain=1+(Math.min(maxGain,target/field)-1)*strength*clamp(conf/.8,0,1)*ink*chroma;
+   // Preserve hue: scale all RGB channels alike, do not clip only one channel.
+   const safeGain=Math.min(gain,255/Math.max(1,high));
+   pixels[i]=r*safeGain;pixels[i+1]=g*safeGain;pixels[i+2]=blue*safeGain;
+  }
+  if(y%32===0)await yieldUi();
+ }
+ abort(signal);return pixels;
+}

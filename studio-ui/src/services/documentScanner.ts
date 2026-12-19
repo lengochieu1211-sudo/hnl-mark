@@ -1,10 +1,10 @@
 import {idCardPrintLayout,planIdCardPages,type IdCardLayoutOptions} from './scannerPrintLayout';
 /** HNL Mark offline scanner: no network, no OCR, source blobs retained unmodified. */
-import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanColor,
+import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanColor,correctScanIllumination,
  type ScanImageOp,type ScanColorAdjust} from './scannerEdits';
 export type ScanPoint = {x:number;y:number};
 export type ScanCorners = [ScanPoint,ScanPoint,ScanPoint,ScanPoint]; // TL, TR, BR, BL
-export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper';
+export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper'|'shadow'|'clean-paper';
 /** Local enhancement only. Cannot restore details absent from the camera original. */
 export type ScanSharpness = 'off'|'auto'|'text';
 /** Legacy three-level settings map to 0/45/90%; new scans use continuous 0–100. */
@@ -1595,6 +1595,8 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
  if(w*h>5_000_000)throw Error('Ảnh quá lớn; hãy giảm độ phân giải trước khi quét');
  const bands=scanWarpBands(corners,options?.warpGrid),axis=options?.warpGrid?.axis||'vertical';
  const out=new Uint8ClampedArray(w*h*4);
+ const illumination=filter==='shadow'||filter==='clean-paper';
+ const adjustments=safeScanColor(options?.adjustments);
  for(let y=0;y<h;y++){
   if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
   const v=(y+.5)/h;
@@ -1605,11 +1607,20 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
    const sx=Math.floor(xx),sy=Math.floor(yy),rx=Math.min(iw-1,sx+1),ry=Math.min(ih-1,sy+1),fx=xx-sx,fy=yy-sy;
    const k00=(sy*iw+sx)*4,k10=(sy*iw+rx)*4,k01=(ry*iw+sx)*4,k11=(ry*iw+rx)*4;
    const rgb=[0,1,2].map(c=>(1-fy)*((1-fx)*data[k00+c]+fx*data[k10+c])+fy*((1-fx)*data[k01+c]+fx*data[k11+c]));
-   const p=modifyFilter(rgb[0],rgb[1],rgb[2],filter),i=(y*w+x)*4;
-   const adjusted=adjustScanRgb(p[0],p[1],p[2],safeScanColor(options?.adjustments));
+   const p=illumination?rgb:modifyFilter(rgb[0],rgb[1],rgb[2],filter),i=(y*w+x)*4;
+   const adjusted=illumination?p:adjustScanRgb(p[0],p[1],p[2],adjustments);
    out[i]=adjusted[0];out[i+1]=adjusted[1];out[i+2]=adjusted[2];out[i+3]=255;
   }
   if(y%24===0)await new Promise<void>(resolve=>setTimeout(resolve,0)); // keep Android UI responsive
+ }
+ if(filter==='shadow'||filter==='clean-paper'){
+  await correctScanIllumination(out,w,h,filter,signal);
+  if(adjustments.brightness!==100||adjustments.contrast!==100||adjustments.saturation!==100)for(let y=0;y<h;y++){
+   if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
+   for(let x=0;x<w;x++){const i=(y*w+x)*4;const p=adjustScanRgb(out[i],out[i+1],out[i+2],adjustments);
+    out[i]=p[0];out[i+1]=p[1];out[i+2]=p[2];}
+   if(y%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
+  }
  }
  await sharpenScanPixels(out,w,h,options?.sharpness||'off',signal,options?.sharpnessLevel);
  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
