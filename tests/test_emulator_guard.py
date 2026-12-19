@@ -3,7 +3,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android/scripts"))
 from emulator_guard import focused_on, photo_count
 
-package = "vn.hnl.xaydung.hnlmark.trial2584"
+package = "vn.hnl.xaydung.hnlmark.trial2585"
 assert focused_on("  mCurrentFocus=Window{abc u0 " + package + "/vn.hnl.xaydung.hnlmark.MainActivity}", package)
 assert not focused_on("mCurrentFocus=Window{abc u0 Application Not Responding: com.google.android.apps.nexuslauncher}", package)
 assert not focused_on("mCurrentFocus=Window{abc u0 " + package + ".other/MainActivity}", package)

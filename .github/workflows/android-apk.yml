@@ -111,6 +111,33 @@ jobs:
       - name: Compile debug APK
         working-directory: android
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify debug APK identity and Android signature
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          TOOLS="$SDK_ROOT/build-tools/35.0.0"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          GRADLE="android/app/build.gradle"
+          SUFFIX="$(sed -nE "s/^[[:space:]]*applicationIdSuffix '([^']+)'.*/\1/p" "$GRADLE" | head -n 1)"
+          VERSION="$(sed -nE "s/^[[:space:]]*versionName '([^']+)'.*/\1/p" "$GRADLE" | head -n 1)"
+          CODE="$(sed -nE "s/^[[:space:]]*versionCode ([0-9]+).*/\1/p" "$GRADLE" | head -n 1)"
+          LABEL="$(sed -nE "s/.*'hnlmark_application_name', '([^']*STUDIO [0-9]+)'.*/\1/p" "$GRADLE" | head -n 1)"
+          EXPECTED="vn.hnl.xaydung.hnlmark$SUFFIX"
+          test -n "$SUFFIX" && test -n "$VERSION" && test -n "$CODE" && test -n "$LABEL"
+          test "$EXPECTED" != "vn.hnl.xaydung.hnlmark"
+          "$TOOLS/aapt" dump badging "$APK" > /tmp/hnl-apk-badging.txt
+          PACKAGE_LINE="$(grep '^package:' /tmp/hnl-apk-badging.txt)"
+          printf '%s\n' "$PACKAGE_LINE" | grep -F "name='$EXPECTED'"
+          printf '%s\n' "$PACKAGE_LINE" | grep -F "versionCode='$CODE'"
+          printf '%s\n' "$PACKAGE_LINE" | grep -F "versionName='$VERSION-studio-test'"
+          grep -F "application-label:'$LABEL'" /tmp/hnl-apk-badging.txt
+          "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml > /tmp/hnl-apk-manifest.txt
+          grep -F "$EXPECTED.fileprovider" /tmp/hnl-apk-manifest.txt
+          {
+            printf '%s\n' "$PACKAGE_LINE"
+            grep -F "application-label:'$LABEL'" /tmp/hnl-apk-badging.txt
+            "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          } | tee "$(dirname "$APK")/APK_IDENTITY.txt"
       - name: SHA-256 checksum
         run: |
           cd android/app/build/outputs/apk/debug
@@ -123,5 +150,6 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256.txt
+            android/app/build/outputs/apk/debug/APK_IDENTITY.txt
           if-no-files-found: error
           retention-days: 30

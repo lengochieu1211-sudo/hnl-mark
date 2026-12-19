@@ -78,6 +78,7 @@ jobs:
           python3 tests/test_studio37_safety.py
           python3 tests/test_studio39_trash_and_native_capture.py
           python3 tests/test_emulator_guard.py
+          python3 tests/test_test85_package_isolation.py
           node --experimental-strip-types tests/test_studio39_photo_serial.mjs
           python3 tests/test_studio42_picker_bridge.py
           node --experimental-strip-types tests/test_studio42_picker.mjs
