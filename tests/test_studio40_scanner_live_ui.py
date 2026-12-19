@@ -1,7 +1,7 @@
 from pathlib import Path
 r=Path(__file__).resolve().parents[1]
 s=(r/'studio-ui/src/components/scanner/DocumentScannerScreen.tsx').read_text()
-for k in ['detectDocumentEdges(ctx.getImageData(0,0,width,height),scanDocumentType)',
+for k in ['detectDocumentEdges(frame,scanDocumentType)',
           'data-hnl-scan-live-edges="true"','data-hnl-scan-guide="true"',
           'scanCameraOpen,scanCameraReady,cameraFacing,scanDocumentType',
           "found.confidence==='estimated'&&validCorners(found.corners)",

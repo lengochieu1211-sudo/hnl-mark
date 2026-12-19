@@ -6,6 +6,8 @@ import {saveToDevice} from '../../services/deviceBridge';
 import {IdCardPrintSettings} from './IdCardPrintSettings';
 import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdCardPagePlan} from '../../services/scannerPrintLayout';
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
+import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measureScannerAutoFrame,pauseScannerAuto,scannerAutoFinalFrameMatches,
+ type ScannerAutoRequest,type ScannerAutoStatus,type ScannerAutoEvidence} from '../../services/scannerAutoCapture';
 import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
@@ -18,6 +20,13 @@ import {
 import {scanQuadAfterOp,normalizeScanOps,safeScanOps,safeScanColor,DEFAULT_SCAN_COLOR,type ScanImageOp,type ScanColorAdjust} from '../../services/scannerEdits';
 
 type Props={onBack:()=>void};
+const AUTO_SCAN_LABELS:Record<ScannerAutoStatus,string>={
+ searching:'Tự chụp · đưa đủ bốn góc vào khung',moving:'Tự chụp · giữ yên camera',
+ light:'Tự chụp · điều chỉnh ánh sáng',blur:'Tự chụp · cần nét hơn',
+ holding:'Tự chụp · đang kiểm tra độ ổn định',ready:'Tự chụp · đang xác nhận khung',
+ next:'Đã chụp · đưa tài liệu ra khỏi khung để đổi trang',
+ paused:'Tự chụp · tạm chờ',
+};
 const FILTERS:{id:ScanFilter;name:string}[]=[
  {id:'color',name:'Màu gốc'}, {id:'enhance',name:'Làm rõ'}, {id:'gray',name:'Thang xám'},
  {id:'bw',name:'Đen trắng'}, {id:'paper',name:'Giấy trắng'},
@@ -54,7 +63,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  // Use an actual in-app MediaStream, kept open across continuous page captures.
  const [scanCameraOpen,setScanCameraOpen]=useState(false);
  const [scanMode,setScanMode]=useState<'single'|'continuous'>('continuous');
+ const [scanAutoEnabled,setScanAutoEnabled]=useState(false);
+ const [scanAutoStatus,setScanAutoStatus]=useState<ScannerAutoStatus>('searching');
+ const scanAutoEnabledRef=useRef(false),scanAutoStateRef=useRef(freshScannerAutoState());
+ const scanAutoHoldUntil=useRef(0),scanCameraAdjustments=useRef(0);
+ const scanAutoCaptureNow=useRef<(request:ScannerAutoRequest)=>void>(()=>{});
  const [scanSplitMode,setScanSplitMode]=useState<'one'|'multiple'>('one');
+ const scanSplitModeRef=useRef(scanSplitMode);scanSplitModeRef.current=scanSplitMode;
  // Proposed regions are draft-only until the user reviews the SOURCE image.
  const [scanSplitPreview,setScanSplitPreview]=useState<{pageId:string;sourceCorners:ScanCorners;corners:ScanCorners[]}|null>(null);
  const [scanSplitSelected,setScanSplitSelected]=useState<number[]>([]);
@@ -94,18 +109,33 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [scanLiveCorners,setScanLiveCorners]=useState<ScanCorners|null>(null);
  const [scanLiveFrameRect,setScanLiveFrameRect]=useState<LiveFrameRect|null>(null);
  const [scanLiveStatus,setScanLiveStatus]=useState<'searching'|'tracking'|'unavailable'>('searching');
+ const toggleScannerAuto=(enabled:boolean)=>{
+  scanAutoEnabledRef.current=enabled;setScanAutoEnabled(enabled);
+  scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+  setScanAutoStatus(scanAutoStateRef.current.latched?'next':'searching');
+  scanAutoHoldUntil.current=performance.now()+350;
+ };
+ const pauseScannerAutoForAdjustment=()=>{
+  scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+  scanAutoHoldUntil.current=performance.now()+900;
+  if(scanAutoEnabledRef.current)setScanAutoStatus('paused');
+ };
  const scannerZoomTo=async(value:number)=>{
   const zoom=Math.max(1,Math.min(scanZoomMax,Math.round(value*10)/10));
+  pauseScannerAutoForAdjustment();
   scanZoomRef.current=zoom;setScanZoom(zoom);
   scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
   if(!scanZoomNativeRef.current)return;
   const track=scanStreamRef.current?.getVideoTracks()[0];
   if(!track)return;
+  scanCameraAdjustments.current++;
   try{await track.applyConstraints({advanced:[{zoom} as MediaTrackConstraintSet]});}
   catch{scanZoomNativeRef.current=false;setScanNativeZoom(false);setScanCameraNotice('Zoom phần cứng không khả dụng, đã chuyển sang phóng to ảnh quét.');}
+  finally{scanCameraAdjustments.current--;pauseScannerAutoForAdjustment();}
  };
  const scannerExposureTo=async(value:number)=>{
   const ev=Math.max(-2,Math.min(2,Math.round(value*2)/2));
+  pauseScannerAutoForAdjustment();
   scanExposureRef.current=ev;setScanExposure(ev);
   scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
   if(!scanExposureNativeRef.current)return;
@@ -113,14 +143,17 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   const caps=scanCameraCapabilities.current?.exposure;
   if(!track||!caps)return;
   const nativeValue=Math.max(caps.min,Math.min(caps.max,ev));
+  scanCameraAdjustments.current++;
   try{await track.applyConstraints({advanced:[{exposureCompensation:nativeValue} as MediaTrackConstraintSet]});}
   catch{scanExposureNativeRef.current=false;setScanNativeExposure(false);setScanCameraNotice('Bù sáng cảm biến không hỗ trợ; dùng bù sáng khi xuất JPEG.');}
+  finally{scanCameraAdjustments.current--;pauseScannerAutoForAdjustment();}
  };
  const scannerFocusAt=async(event:React.MouseEvent<HTMLVideoElement>)=>{
   if(scanDidPinchRef.current||!scanCameraReady)return;
   const video=event.currentTarget;
   const sensorPoint=scannerTapOnVideo(event,video.getBoundingClientRect(),video.videoWidth,video.videoHeight);
   if(!sensorPoint)return; // Don't focus on black letterboxes.
+  pauseScannerAutoForAdjustment();
   const {x,y}=sensorPoint;
   // The ring belongs to the whole clipped viewport, not the smaller raw
   // object-contain rectangle. This also works with CSS digital zoom.
@@ -136,16 +169,18 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   if(!caps||!caps.pointsOfInterest){
    setScanCameraNotice('Camera đang dùng lấy nét tự động; WebView không hỗ trợ chọn điểm AF.');return;
   }
+  scanCameraAdjustments.current++;
   try{
    const constraint={pointsOfInterest:[{x,y}],...(caps.focusMode?.includes('single-shot')?{focusMode:'single-shot'}:{})} as unknown as MediaTrackConstraintSet;
    await track.applyConstraints({advanced:[constraint]});setScanCameraNotice('Đã yêu cầu lấy nét tại điểm chạm; camera chưa xác nhận kết quả AF.');
   }catch{setScanCameraNotice('Máy không hỗ trợ lấy nét theo điểm; vẫn dùng AF tự động.');}
+  finally{scanCameraAdjustments.current--;pauseScannerAutoForAdjustment();}
  };
  const scannerPinchStart=(event:React.TouchEvent<HTMLDivElement>)=>{
   if(event.touches.length!==2)return;
   const [a,b]=[event.touches[0],event.touches[1]];
   scanPinchRef.current={distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY),zoom:scanZoomRef.current};
-  scanDidPinchRef.current=true;
+  scanDidPinchRef.current=true;pauseScannerAutoForAdjustment();
  };
  const scannerPinchMove=(event:React.TouchEvent<HTMLDivElement>)=>{
   if(event.touches.length!==2||!scanPinchRef.current)return;
@@ -157,7 +192,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   void scannerZoomTo(scanPinchRef.current.zoom*distance/Math.max(1,scanPinchRef.current.distance));
  };
  const scannerPinchEnd=(event:React.TouchEvent<HTMLDivElement>)=>{
-  if(event.touches.length<2){scanPinchRef.current=null;
+  if(event.touches.length<2){scanPinchRef.current=null;pauseScannerAutoForAdjustment();
    window.setTimeout(()=>{scanDidPinchRef.current=false;},250);}
  };
 
@@ -216,7 +251,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   scanLiveSnapshotRef.current=null;
   setScanLiveCorners(null);setScanLiveFrameRect(null);setScanLiveStatus('searching');
   if(!scanCameraOpen||!scanCameraReady)return;
-  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0,geometry='';
+  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0,geometry='',lastVideoTime=-1;
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx){setScanLiveStatus('unavailable');return;}
@@ -230,7 +265,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     try{
      const currentGeometry=scanFrameGeometry(video);
      if(currentGeometry!==geometry){
-      geometry=currentGeometry;previous=null;tracked=null;streak=0;misses=0;
+      geometry=currentGeometry;previous=null;tracked=null;streak=0;misses=0;lastVideoTime=-1;
+      scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
       scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
      }
      const factor=Math.min(1,320/Math.max(video.videoWidth,video.videoHeight));
@@ -240,11 +276,14 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      ctx.filter=scanExposureNativeRef.current?'none':`brightness(${Math.max(.35,1+scanExposureRef.current*.2)})`;
      ctx.drawImage(video,crop.left,crop.top,crop.width,crop.height,0,0,width,height);
      ctx.filter='none';
+     const sampledAt=performance.now();
+     const frame=ctx.getImageData(0,0,width,height);
      const start=performance.now();
-     const found=detectDocumentEdges(ctx.getImageData(0,0,width,height),scanDocumentType);
+     const found=detectDocumentEdges(frame,scanDocumentType);
      const analysisMs=performance.now()-start;
      if(analysisMs>400)nextDelay=1900;
      else if(analysisMs>170)nextDelay=1150;
+     else if(scanAutoEnabledRef.current&&analysisMs<=130)nextDelay=500;
      if(found.confidence==='estimated'&&validCorners(found.corners)){
       misses=0;
       if(previous&&scannerLiveQuadsAgree(previous,found.corners)){
@@ -263,17 +302,42 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       previous=null;streak=0;misses++;scanLiveSnapshotRef.current=null;
       if(misses>=2){tracked=null;scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
      }
+     if(scanAutoEnabledRef.current){
+      const freshVideo=video.currentTime>lastVideoTime;
+      lastVideoTime=video.currentTime;
+      const available=freshVideo&&!video.paused&&document.visibilityState==='visible'&&
+       scanSplitModeRef.current==='one'&&!scanPinchRef.current&&scanCameraAdjustments.current===0&&
+       performance.now()>=scanAutoHoldUntil.current&&!scanCaptureLock.current&&!scanSavingRef.current&&
+       !scanPendingFrames.current.length&&!scanFinishRequestedRef.current&&scanCameraOpenRef.current;
+      // Detector confidence is used for the removal latch; only a confirmed
+      // current snapshot can authorize a shutter. A blurred/absent frame resets dwell.
+      const evidence=measureScannerAutoFrame(frame,found.confidence==='estimated'&&validCorners(found.corners)?found.corners:null);
+      const step=advanceScannerAuto(scanAutoStateRef.current,evidence,sampledAt,available);
+      scanAutoStateRef.current=step.state;setScanAutoStatus(step.status);
+      if(step.capture&&scanLiveSnapshotRef.current?.geometry===geometry&&performance.now()-sampledAt<1000)
+       scanAutoCaptureNow.current({evidence,geometry,sampledAt});
+     }
     }catch(error){
      previous=null;streak=0;misses++;scanLiveSnapshotRef.current=null;
      if(misses>=2){tracked=null;scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('unavailable');}
+     scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+     if(scanAutoEnabledRef.current)setScanAutoStatus('paused');
      console.warn('Scanner live edges unavailable; manual capture remains available:',error);
      nextDelay=2100;
     }
-   }else{previous=null;tracked=null;streak=0;misses=0;geometry='';scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
+   }else{previous=null;tracked=null;streak=0;misses=0;geometry='';lastVideoTime=-1;
+    scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+    if(scanAutoEnabledRef.current)setScanAutoStatus('paused');
+    scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
    if(!disposed)timeout=window.setTimeout(check,nextDelay);
   };
+  const onVisibility=()=>{if(document.visibilityState!=='visible'){
+   toggleScannerAuto(false);scanLiveSnapshotRef.current=null;
+  }};
+  document.addEventListener('visibilitychange',onVisibility);
   timeout=window.setTimeout(check,500);
-  return()=>{disposed=true;scanLiveSnapshotRef.current=null;window.clearTimeout(timeout);};
+  return()=>{disposed=true;scanLiveSnapshotRef.current=null;scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+   document.removeEventListener('visibilitychange',onVisibility);window.clearTimeout(timeout);};
  },[scanCameraOpen,scanCameraReady,cameraFacing,scanDocumentType]);
 
  useEffect(()=>{let alive=true;Promise.all([listScans(),listScanFolders()]).then(([p,f])=>{if(alive){setPages(p);setFolders(f);p.filter(page=>page.autoProcessPending&&!page.processed).forEach(page=>queueScanEdgeEstimate(page,'one',-1));}}).catch(e=>{if(alive)setProblem('Không mở được thư viện quét: '+String(e));});return()=>{alive=false;abortProcessing.current?.abort();};},[]);
@@ -476,7 +540,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      setScanCameraNotice(`Đã lưu ${scanSessionIdsRef.current.length} trang gốc · ${scanPendingFrames.current.length} đang lưu`);
      queueScanEdgeEstimate(page,frame.split,frame.sessionSerial); // Never wait for detection in shutter.
      if(frame.mode==='single'){
-      setScanCameraOpen(false);setSelection([page.id]);setEditingId(page.id);
+      toggleScannerAuto(false);scanCameraOpenRef.current=false;setScanCameraOpen(false);setSelection([page.id]);setEditingId(page.id);
       scannerEditingIdRef.current=page.id;
       setCornerDraft(page.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(null);
       setFilterDraft(page.filter);setScanSharpnessDraft(page.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(page));
@@ -485,7 +549,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      }
     }catch(error){
      const message='Chưa lưu được ảnh đang chờ. Ảnh vẫn giữ trong hàng đợi; bấm Thử lưu lại: '+String(error);
-     setScanQueueError(message);setScanCameraError(message);
+     toggleScannerAuto(false);setScanQueueError(message);setScanCameraError(message);
      break; // Retain the original uncompressed canvas for a retry.
     }
    }
@@ -497,15 +561,19 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    }
   }
  };
- const captureScanFrame=async()=>{
-  if(scanCaptureLock.current||!scanCameraReady||scanQueueError)return;
+ const captureScanFrame=async(request?:ScannerAutoRequest)=>{
+  if(scanCaptureLock.current||!scanCameraReady||scanQueueError||!scanCameraOpenRef.current||scanFinishRequestedRef.current)return;
+  if(request&&(!scanAutoEnabledRef.current||scanSplitMode!=='one'||scanPinchRef.current||scanCameraAdjustments.current>0||
+   performance.now()<scanAutoHoldUntil.current||performance.now()-request.sampledAt>=1000||
+   document.visibilityState!=='visible'||scanSavingRef.current||scanPendingFrames.current.length||scanAutoStateRef.current.latched))return;
   if(scanPendingFrames.current.length>=3){setScanCameraNotice('Bộ nhớ chụp đang đầy (3 ảnh); chờ lưu xong để chụp tiếp.');return;}
-  if(scanCaptureCounter.current>=30){setScanCameraError('Tối đa 30 lượt chụp. Bấm Xong để xử lý, rồi quét tiếp.');return;}
+  if(scanCaptureCounter.current>=30){if(request)toggleScannerAuto(false);setScanCameraError('Tối đa 30 lượt chụp. Bấm Xong để xử lý, rồi quét tiếp.');return;}
   if(scanMode==='single'&&scanPendingFrames.current.length)return;
   const video=scanVideoRef.current;
   if(!video||video.readyState<2||!video.videoWidth||!video.videoHeight){
    setScanCameraError('Khung camera chưa có hình. Hãy thử chụp lại.');return;
   }
+  if(request&&(video.paused||request.geometry!==scanFrameGeometry(video)))return;
   scanCaptureLock.current=true;setScanCameraBusy(true);setScanCameraError('');
   try{
    const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;
@@ -520,19 +588,38 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     snapshot.width===video.videoWidth&&snapshot.height===video.videoHeight&&
     Math.abs(snapshot.zoom-scanZoomRef.current)<.01&&snapshot.facing===cameraFacing&&snapshot.geometry===scanFrameGeometry(video)&&validCorners(snapshot.corners)
     ?snapshot.corners.map(p=>({...p})) as ScanCorners:null;
+   let actualAutoEvidence:ScannerAutoEvidence|null=null;
+   if(request||scanAutoEnabledRef.current){
+    // Verify the precise frozen shutter pixels with the same sampling scale as
+    // the live analysis, before the original enters the persist-first queue.
+    try{
+     const small=document.createElement('canvas'),factor=Math.min(1,320/Math.max(canvas.width,canvas.height));
+     small.width=Math.max(80,Math.round(canvas.width*factor));small.height=Math.max(80,Math.round(canvas.height*factor));
+     const qc=small.getContext('2d',{willReadFrequently:true});if(!qc)throw Error('Không kiểm tra được ảnh chụp');
+     qc.drawImage(canvas,0,0,small.width,small.height);
+     actualAutoEvidence=measureScannerAutoFrame(qc.getImageData(0,0,small.width,small.height),live);
+    }catch{actualAutoEvidence=null;}
+    if(request&&(!live||!actualAutoEvidence||!scannerAutoFinalFrameMatches(request.evidence,actualAutoEvidence))){
+     scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);setScanAutoStatus('moving');return;
+    }
+   }
    const date=Date.now(),sequence=++scanCaptureCounter.current;
    scanPendingFrames.current.push({canvas,id:newScanId(),time:date,
     name:`Scan_${new Date(date).toISOString().replace(/[:.]/g,'-')}_${sequence}`,
     folder:currentFolder==='*'?'':currentFolder,kind:scanDocumentType,
     live,mode:scanMode,split:scanSplitMode,sessionSerial:scanCaptureSessionSerial.current});
+   scanAutoStateRef.current=markScannerAutoCaptured(scanAutoStateRef.current,actualAutoEvidence);
+   if(scanAutoEnabledRef.current)setScanAutoStatus('next');
    setScanPendingCount(scanPendingFrames.current.length);
    setScanCameraNotice(`${scanPendingFrames.current.length} ảnh đang lưu · vẫn có thể chụp tiếp`);
-  }catch(error){setScanCameraError('Không tạo được ảnh quét; chưa thay đổi thư viện: '+String(error));}
+  }catch(error){if(request)toggleScannerAuto(false);setScanCameraError('Không tạo được ảnh quét; chưa thay đổi thư viện: '+String(error));}
   finally{scanCaptureLock.current=false;setScanCameraBusy(false);}
   if(scanPendingFrames.current.length&&!scanSavingRef.current)void flushCapturedScanQueue();
  };
+ scanAutoCaptureNow.current=request=>{void captureScanFrame(request);};
  const startScanCamera=()=>{
   if(working||scanPendingFrames.current.length)return;
+  scanAutoStateRef.current=freshScannerAutoState();toggleScannerAuto(false);
   scanCaptureSessionSerial.current++;scanCaptureCounter.current=0;scanSessionSavedPages.current=[];scanFinishRequestedRef.current=false;
   scanSessionIdsRef.current=[];setScanSessionIds([]);setScanPendingCount(0);setScanQueueError('');
   scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
@@ -540,13 +627,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   setScanMode('continuous');setCameraFacing('environment');setScanCameraOpen(true);
  };
  const finishScanCamera=()=>{
+  toggleScannerAuto(false);scanFinishRequestedRef.current=true;
   if(scanCaptureLock.current||scanPendingFrames.current.length||scanSavingRef.current){
-   scanFinishRequestedRef.current=true;
    setScanCameraNotice(`Đang hoàn tất lưu ${scanPendingFrames.current.length} ảnh trước khi đóng…`);
    return;
   }
   const ids=[...scanSessionIdsRef.current];
-  setScanCameraOpen(false);
+  scanCameraOpenRef.current=false;setScanCameraOpen(false);
   if(ids.length){
    setSelection(ids);
    const first=scanSessionSavedPages.current.find(p=>p.id===ids[0])||pages.find(p=>p.id===ids[0]);
@@ -854,7 +941,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
         <button disabled={scanCameraBusy} type="button" aria-label="Đóng camera quét" onClick={finishScanCamera}
           className="min-w-10 min-h-10 grid place-items-center rounded-xl bg-[#17253D] disabled:opacity-50"><X size={19}/></button>
         <span className="font-semibold text-sm truncate">Quét tài liệu · {scanSessionIds.length} đã lưu{scanPendingCount?` · ${scanPendingCount} đang lưu`:""}</span>
-        <button type="button" disabled={scanCameraBusy} aria-label="Đổi camera trước sau" onClick={()=>setCameraFacing(f=>f==='environment'?'user':'environment')}
+        <button type="button" disabled={scanCameraBusy} aria-label="Đổi camera trước sau" onClick={()=>{toggleScannerAuto(false);setCameraFacing(f=>f==='environment'?'user':'environment');}}
           className="min-w-10 min-h-10 grid place-items-center rounded-xl bg-[#17253D] disabled:opacity-50"><RotateCcw size={19}/></button>
       </div>
       <div className="shrink-0 px-3 pb-2 flex justify-center items-center gap-2">
@@ -869,14 +956,19 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
         <span className="text-[11px] text-[#AFC0D6]">Trong một ảnh:</span>
         <button type="button" disabled={scanCaptureLock.current||scanPendingCount>0} onClick={()=>setScanSplitMode('one')}
          aria-pressed={scanSplitMode==='one'} className={`min-h-9 px-3 rounded-lg text-xs ${scanSplitMode==='one'?'bg-[#E2B74B] text-[#06101E]':'bg-[#14243B]'}`}>1 tài liệu</button>
-        <button type="button" disabled={scanCaptureLock.current||scanPendingCount>0} onClick={()=>setScanSplitMode('multiple')}
+        <button type="button" disabled={scanCaptureLock.current||scanPendingCount>0} onClick={()=>{toggleScannerAuto(false);setScanSplitMode('multiple');}}
          aria-pressed={scanSplitMode==='multiple'} className={`min-h-9 px-3 rounded-lg text-xs ${scanSplitMode==='multiple'?'bg-[#E2B74B] text-[#06101E]':'bg-[#14243B]'}`}>Nhiều tài liệu · duyệt sau</button>
       </div>
-      <div className="shrink-0 px-3 pb-3 flex items-center justify-center gap-2">
-        <button type="button" disabled={scanCameraBusy} onClick={()=>setScanMode('single')} aria-pressed={scanMode==='single'}
-          className={`min-h-10 rounded-lg px-4 text-xs font-semibold border disabled:opacity-50 ${scanMode==='single'?'bg-[#E2B74B] text-[#06101E] border-[#E2B74B]':'bg-[#14243B] text-white border-white/15'}`}>Một trang</button>
-        <button type="button" disabled={scanCameraBusy} onClick={()=>setScanMode('continuous')} aria-pressed={scanMode==='continuous'}
-          className={`min-h-10 rounded-lg px-4 text-xs font-semibold border disabled:opacity-50 ${scanMode==='continuous'?'bg-[#E2B74B] text-[#06101E] border-[#E2B74B]':'bg-[#14243B] text-white border-white/15'}`}>Liên tục</button>
+      <div className="shrink-0 px-3 pb-3 grid grid-cols-3 gap-2">
+        <button type="button" disabled={scanCameraBusy||scanPendingCount>0} onClick={()=>{pauseScannerAutoForAdjustment();setScanMode('single');}} aria-pressed={scanMode==='single'}
+          className={`min-h-10 rounded-lg px-1 text-xs font-semibold border disabled:opacity-50 ${scanMode==='single'?'bg-[#E2B74B] text-[#06101E] border-[#E2B74B]':'bg-[#14243B] text-white border-white/15'}`}>Một trang</button>
+        <button type="button" disabled={scanCameraBusy||scanPendingCount>0} onClick={()=>{pauseScannerAutoForAdjustment();setScanMode('continuous');}} aria-pressed={scanMode==='continuous'}
+          className={`min-h-10 rounded-lg px-1 text-xs font-semibold border disabled:opacity-50 ${scanMode==='continuous'?'bg-[#E2B74B] text-[#06101E] border-[#E2B74B]':'bg-[#14243B] text-white border-white/15'}`}>Liên tục</button>
+        <button type="button" data-hnl-scan-auto-shutter="true" aria-label="Tự động chụp tài liệu" aria-pressed={scanAutoEnabled}
+          disabled={!scanAutoEnabled&&(scanSplitMode==='multiple'||!!scanQueueError||!scanCameraReady||scanPendingCount>0)}
+          title={scanSplitMode==='multiple'?'Tự chụp chỉ dùng khi quét một tài liệu trong mỗi ảnh':'Tự chụp khi đủ góc, ổn định và đủ nét'}
+          onClick={()=>toggleScannerAuto(!scanAutoEnabledRef.current)}
+          className={`min-h-10 rounded-lg px-1 text-xs font-semibold border disabled:opacity-40 ${scanAutoEnabled?'bg-[#E2B74B] text-[#06101E] border-[#E2B74B]':'bg-[#14243B] text-white border-white/15'}`}>Tự chụp: {scanAutoEnabled?'Bật':'Tắt'}</button>
       </div>
       <div className="shrink-0 px-3 pb-2 grid grid-cols-2 gap-3 text-[11px] text-[#CBD5E1]">
         <label className="flex flex-col gap-1"><span>Zoom {scanZoom.toFixed(1)}× {scanNativeZoom?'· camera':'· số'}</span>
@@ -901,13 +993,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
             fill="rgba(52,211,153,.10)" stroke="#34D399" strokeWidth="7" vectorEffect="non-scaling-stroke"/>
           {scanLiveCorners.map((p,i)=><circle key={i} cx={p.x*1000} cy={p.y*1000} r="17" fill="#34D399" stroke="#071121" strokeWidth="5" vectorEffect="non-scaling-stroke"/>)}
         </svg>}
-        <span aria-live="off" className={`absolute z-[4] left-3 bottom-3 rounded-lg px-2 py-1 text-xs pointer-events-none ${scanLiveStatus==='tracking'?'bg-emerald-900/85 text-emerald-100':'bg-black/65 text-amber-100'}`}>
-          {scanLiveStatus==='tracking'?'Đã phát hiện 4 góc · kiểm tra mép trước khi chụp':scanLiveStatus==='unavailable'?'Chưa quét mép trực tiếp được · vẫn chụp thủ công':'Đưa đủ bốn cạnh giấy vào khung để nhận diện'}
+        <span aria-live="off" className={`absolute z-[4] left-3 bottom-3 max-w-[calc(100%-24px)] rounded-lg px-2 py-1 text-xs pointer-events-none ${(scanAutoEnabled?(scanAutoStatus==='ready'||scanAutoStatus==='next'):scanLiveStatus==='tracking')?'bg-emerald-900/85 text-emerald-100':'bg-black/65 text-amber-100'}`}>
+          {scanAutoEnabled?AUTO_SCAN_LABELS[scanAutoStatus]:scanLiveStatus==='tracking'?'Đã phát hiện 4 góc · kiểm tra mép trước khi chụp':scanLiveStatus==='unavailable'?'Chưa quét mép trực tiếp được · vẫn chụp thủ công':'Đưa đủ bốn cạnh giấy vào khung để nhận diện'}
         </span>
         {!scanCameraReady&&!scanCameraError&&<span className="absolute text-sm text-white bg-black/70 rounded-lg px-3 py-2">Đang mở camera…</span>}
         {scanCameraError&&<div role="alert" className="absolute inset-x-3 bottom-3 rounded-xl bg-[#531A21]/95 p-3 text-sm">
           <p>{scanCameraError}</p>
-          <button type="button" className="mt-2 min-h-9 rounded-lg bg-white/15 px-3" onClick={()=>{setScanCameraOpen(false);cameraInput.current?.click();}}>Dùng camera hệ thống (dự phòng)</button>
+          <button type="button" className="mt-2 min-h-9 rounded-lg bg-white/15 px-3" disabled={scanPendingCount>0} onClick={()=>{if(scanPendingFrames.current.length||scanSavingRef.current)return;toggleScannerAuto(false);scanCameraOpenRef.current=false;setScanCameraOpen(false);cameraInput.current?.click();}}>Dùng camera hệ thống (dự phòng)</button>
         </div>}
       </div>
       <div className="shrink-0 px-4 pt-3 space-y-2">

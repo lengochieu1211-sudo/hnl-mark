@@ -13,8 +13,8 @@ assert 'facingMode:{ideal:cameraFacing}' in scan and 'video.srcObject=stream' in
 assert 'await video.play()' in scan
 assert 'scanCaptureLock.current' in scan
 assert "'image/jpeg',.94" in scan
-handler=scan.split('const captureScanFrame=async()=>')[1].split('const startScanCamera=')[0]
-saving=scan.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async()=>')[0]
+handler=scan.split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[1].split('const startScanCamera=')[0]
+saving=scan.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[0]
 assert saving.index('await putScan(page)') < saving.index('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)')
 assert 'await suggestDocumentEdges(' not in handler  # Keep the shutter responsive
 assert 'estimateScanCornersIfUnedited(page.id,page.corners,detected.corners,' in scan

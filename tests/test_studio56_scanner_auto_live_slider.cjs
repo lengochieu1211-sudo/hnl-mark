@@ -36,7 +36,7 @@ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
  const service=fs.readFileSync(path.join(root,'documentScanner.ts'),'utf8');
  assert.ok(ui.includes('created.forEach(p=>queueScanEdgeEstimate(p,\'one\',-1))'),'Import auto-processing');
  assert.ok(ui.includes('autoProcessPending:true'),'persist interrupted jobs');
- const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async()=>')[0];
+ const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[0];
  assert.ok(saving.indexOf('await putScan(page)')<saving.indexOf('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'),'save raw source before processing');
  assert.ok(ui.includes('saveAutomaticScanIfUnedited('),'atomic finish');
  assert.ok(ui.includes('scanCameraOpenRef.current'),'heavy processing waits for closed camera');

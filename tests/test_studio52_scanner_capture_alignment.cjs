@@ -37,8 +37,8 @@ assert.equal(selectSavedScanCorners(picture,stale,{corners:detected.corners,conf
 assert.equal(selectSavedScanCorners(frame(false),stale,{corners:detected.corners,confidence:'estimated'},'id-card'),null,'Do not move on wood only');
 assert.equal(selectSavedScanCorners(picture,stale,detected,'paper'),null,'Do not override paper live quad without chroma evidence');
 const ui=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScannerScreen.tsx'),'utf8');
-const handler=ui.split('const captureScanFrame=async()=>')[1].split('const startScanCamera=')[0];
-const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async()=>')[0];
+const handler=ui.split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[1].split('const startScanCamera=')[0];
+const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[0];
 assert.ok(saving.includes('await putScan(page)')&&saving.includes('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'));
 assert.ok(saving.indexOf('await putScan(page)')<saving.indexOf('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'),'Save original before recalculation');
 assert.ok(!handler.includes('await reconcileSavedScanCorners('),'Do not block camera shutter');
