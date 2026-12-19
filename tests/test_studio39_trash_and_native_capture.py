@@ -24,8 +24,10 @@ assert 'window.confirm' in lib and 'onRestoreTrash([it.id])' in lib
 assert 'captureStampCode(' in cam
 assert 'captureStampCode(' in app
 assert 'photoCodeSeq:nextPhotoSerialSequence' in app
-assert 'idCardPrintSize:twoPerPage&&idCardPrintSize' in scan
-assert 'In CCCD đúng kích thước 85,60 × 53,98 mm' in scan
+assert 'idCardLayout:idCardPrintSize?idCardLayout:undefined' in scan
+assert 'idCardPrintSize&&<IdCardPrintSettings' in scan
+assert 'createScannerPdf(imgs,pdfOptions)' in scan
+assert '85,60 × 53,98 mm' in read('studio-ui/src/components/scanner/IdCardPrintSettings.tsx')
 assert 'MediaStore.ACTION_IMAGE_CAPTURE' in native and 'params.isCaptureEnabled()' in native
 assert 'pendingScanCaptureUri' in native and 'FileProvider.getUriForFile' in native
 assert 'pendingScanCaptureFile.length()>0' in native

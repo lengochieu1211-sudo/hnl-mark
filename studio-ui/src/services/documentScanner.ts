@@ -1,4 +1,4 @@
-import {idCardPrintLayout} from './scannerPrintLayout';
+import {idCardPrintLayout,planIdCardPages,type IdCardLayoutOptions} from './scannerPrintLayout';
 /** HNL Mark offline scanner: no network, no OCR, source blobs retained unmodified. */
 import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanColor,
  type ScanImageOp,type ScanColorAdjust} from './scannerEdits';
@@ -1618,9 +1618,9 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
  return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Không thể xuất ảnh quét')),'image/jpeg',.94));
 }
 
-export interface PdfExportOptions {paper:ScanPaper;landscape:boolean;marginMm:number;customWidthMm:number;customHeightMm:number;twoPerPage:boolean;idCardPrintSize?:boolean;}
+export interface PdfExportOptions {paper:ScanPaper;landscape:boolean;marginMm:number;customWidthMm:number;customHeightMm:number;twoPerPage:boolean;idCardPrintSize?:boolean;idCardLayout?:IdCardLayoutOptions;}
 const pt=(mm:number)=>mm*72/25.4;
-const paperSize=(opts:PdfExportOptions):[number,number]=>{
+export const paperSize=(opts:PdfExportOptions):[number,number]=>{
  const sizes:Record<ScanPaper,[number,number]>={A4:[210,297],A5:[148,210],Letter:[215.9,279.4],custom:[clamp(opts.customWidthMm,60,420),clamp(opts.customHeightMm,60,594)]};
  const [a,b]=sizes[opts.paper];return [pt(opts.landscape?b:a),pt(opts.landscape?a:b)];
 };
@@ -1630,6 +1630,8 @@ const concat=(parts:Uint8Array[]):Uint8Array=>{const n=parts.reduce((s,p)=>s+p.l
 export async function createScannerPdf(images:Blob[],opts:PdfExportOptions):Promise<Blob>{
  if(!images.length)throw Error('Chưa chọn ảnh để xuất PDF');
  if(images.length>80)throw Error('Giới hạn 80 ảnh mỗi lần xuất PDF để tránh hết bộ nhớ');
+ const [pw,ph]=paperSize(opts),margin=pt(clamp(opts.marginMm,0,30));
+ const idPlan=opts.idCardPrintSize&&opts.idCardLayout?planIdCardPages(pw,ph,margin,images.length,opts.idCardLayout):null;
  const imgs:{data:Uint8Array;w:number;h:number}[]=[];
  for(const image of images){const bmp=await openBitmap(image);try{
   // Processed scans are JPEG already: preserve these bytes in the PDF.
@@ -1642,22 +1644,22 @@ export async function createScannerPdf(images:Blob[],opts:PdfExportOptions):Prom
   }
   imgs.push({data:new Uint8Array(await jpeg.arrayBuffer()),w:bmp.width,h:bmp.height});
  }finally{bmp.close();}}
- const [pw,ph]=paperSize(opts),margin=pt(clamp(opts.marginMm,0,30));
  const countPerPage=opts.twoPerPage?2:1,groups:typeof imgs[]=[];
- for(let i=0;i<imgs.length;i+=countPerPage)groups.push(imgs.slice(i,i+countPerPage));
+ if(idPlan){for(const page of idPlan)groups.push(page.cards.map(card=>imgs[card.imageIndex]));}
+ else for(let i=0;i<imgs.length;i+=countPerPage)groups.push(imgs.slice(i,i+countPerPage));
  const objects=new Map<number,Uint8Array>();let id=3;
  const pageIds:number[]=[];
- for(const group of groups){const pageId=id++,contentId=id++,imagesIds=group.map(()=>id++);pageIds.push(pageId);
+ for(const [pageIndex,group] of groups.entries()){const pageId=id++,contentId=id++,imagesIds=group.map(()=>id++);pageIds.push(pageId);
   const gap=opts.twoPerPage?pt(6):0,innerW=pw-2*margin-gap;
   const cellW=innerW/group.length,cellH=ph-2*margin;
-  if(cellW<10||cellH<10)throw Error('Lề trang quá lớn');
+  if(!idPlan&&(cellW<10||cellH<10))throw Error('Lề trang quá lớn');
   const draws:string[]=[];
   group.forEach((img,i)=>{
    let w:number,h:number,x:number,y:number;
-   if(opts.twoPerPage&&opts.idCardPrintSize){
+   if(idPlan||(opts.twoPerPage&&opts.idCardPrintSize)){
     // ISO/IEC 7810 ID-1 credit-card footprint (Vietnamese CCCD):
     // print at 100% scale, not the previous fit-to-page enlargement.
-    ({w,h,x,y}=idCardPrintLayout(pw,ph,margin,group.length,gap)[i]);
+    ({w,h,x,y}=idPlan?idPlan[pageIndex].cards[i]:idCardPrintLayout(pw,ph,margin,group.length,gap)[i]);
     // Never silently stretch a poor crop into an official-sized card.
     if(Math.abs(Math.log((img.w/img.h)/(w/h)))>.12)
      throw Error('Ảnh CCCD chưa đúng tỷ lệ 85,60 × 53,98 mm. Hãy chỉnh lại bốn góc trước khi xuất.');

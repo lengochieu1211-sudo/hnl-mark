@@ -3,11 +3,13 @@ import {createPortal} from 'react-dom';
 import JSZip from 'jszip';
 import {ArrowDown,ArrowLeft,ArrowUp,Camera,Download,FileImage,FileText,Folder,FolderPlus,ImagePlus,Loader2,Move,RotateCcw,RotateCw,FlipHorizontal,FlipVertical,Save,ScanLine,Trash2,Upload,X,ChevronDown,ChevronRight} from 'lucide-react';
 import {saveToDevice} from '../../services/deviceBridge';
+import {IdCardPrintSettings} from './IdCardPrintSettings';
+import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdCardPagePlan} from '../../services/scannerPrintLayout';
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
-import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
+import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
- DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,flattenDocument,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,
+ DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,
  initScanWarpGrid,scanWarpOuterCorners,validScanWarp,transformScanWarpGrid,
  addApprovedScanRegions,addScanRegionManually,suggestMultipleDocumentEdges,suggestDocumentEdgesWithinRegion,
  removeScan,restoreScanBatch,updateScanBatch,estimateScanCornersIfUnedited,suggestDocumentEdges,reconcileSavedScanCorners,detectDocumentEdges,validCorners,scannerOrientedPreview,
@@ -46,6 +48,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [paper,setPaper]=useState<ScanPaper>('A4'),[landscape,setLandscape]=useState(false);
  const [twoPerPage,setTwoPerPage]=useState(false),[idCardPrintSize,setIdCardPrintSize]=useState(false),[margin,setMargin]=useState(10);
  const [customW,setCustomW]=useState(210),[customH,setCustomH]=useState(297);
+ const [idCardLayout,setIdCardLayout]=useState<IdCardLayoutOptions>({...DEFAULT_ID_CARD_LAYOUT});
  const [draggingId,setDraggingId]=useState<string|null>(null);
  // The file input's capture=environment is only a picker hint on Android WebView.
  // Use an actual in-app MediaStream, kept open across continuous page captures.
@@ -83,7 +86,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const scanAutoDetectQueue=useRef<Promise<void>>(Promise.resolve());
  const scanCameraOpenRef=useRef(false);scanCameraOpenRef.current=scanCameraOpen;
  const scanDirtyDrafts=useRef<Set<string>>(new Set());
- const scanLiveSnapshotRef=useRef<{corners:ScanCorners;at:number;width:number;height:number;zoom:number;facing:string}|null>(null);
+ const scanLiveSnapshotRef=useRef<{corners:ScanCorners;at:number;width:number;height:number;zoom:number;facing:string;geometry:string}|null>(null);
  const scannerEditingIdRef=useRef<string|null>(null);
  scannerEditingIdRef.current=editingId;
  const scanPreviewViewportRef=useRef<HTMLDivElement>(null);
@@ -104,6 +107,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const scannerExposureTo=async(value:number)=>{
   const ev=Math.max(-2,Math.min(2,Math.round(value*2)/2));
   scanExposureRef.current=ev;setScanExposure(ev);
+  scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
   if(!scanExposureNativeRef.current)return;
   const track=scanStreamRef.current?.getVideoTracks()[0];
   const caps=scanCameraCapabilities.current?.exposure;
@@ -201,6 +205,10 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   };
  },[scanCameraOpen,cameraFacing]);
 
+ const scanFrameGeometry=(video:HTMLVideoElement)=>[
+  video.videoWidth,video.videoHeight,scanZoomRef.current,scanZoomNativeRef.current,
+  scanExposureRef.current,scanExposureNativeRef.current,cameraFacing,scanDocumentType
+ ].join('|');
  // Analyze a small downsampled live frame about once per second. Both detector
  // passes work entirely offline. No edge is shown as "found" until two nearby
  // estimates agree. Stop on screen close / camera swap / camera not ready.
@@ -208,7 +216,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   scanLiveSnapshotRef.current=null;
   setScanLiveCorners(null);setScanLiveFrameRect(null);setScanLiveStatus('searching');
   if(!scanCameraOpen||!scanCameraReady)return;
-  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0;
+  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0,geometry='';
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx){setScanLiveStatus('unavailable');return;}
@@ -220,6 +228,11 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     const display=scannerLiveContainRect(viewport.clientWidth,viewport.clientHeight,video.videoWidth,video.videoHeight);
     if(display)setScanLiveFrameRect(old=>old&&Math.abs(old.left-display.left)<.5&&Math.abs(old.top-display.top)<.5&&Math.abs(old.width-display.width)<.5&&Math.abs(old.height-display.height)<.5?old:display);
     try{
+     const currentGeometry=scanFrameGeometry(video);
+     if(currentGeometry!==geometry){
+      geometry=currentGeometry;previous=null;tracked=null;streak=0;misses=0;
+      scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
+     }
      const factor=Math.min(1,320/Math.max(video.videoWidth,video.videoHeight));
      const width=Math.max(80,Math.round(video.videoWidth*factor)),height=Math.max(80,Math.round(video.videoHeight*factor));
      if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
@@ -234,12 +247,12 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      else if(analysisMs>170)nextDelay=1150;
      if(found.confidence==='estimated'&&validCorners(found.corners)){
       misses=0;
-      if(previous&&scannerLiveQuadDelta(previous,found.corners)<.085){
+      if(previous&&scannerLiveQuadsAgree(previous,found.corners)){
        streak++;
        if(streak>=2){
-        tracked=tracked?scannerLiveBlendQuad(tracked,found.corners):found.corners;
-        scanLiveSnapshotRef.current={corners:tracked,at:performance.now(),width:video.videoWidth,
-         height:video.videoHeight,zoom:scanZoomRef.current,facing:cameraFacing};
+        tracked=tracked?scannerLiveStabilizeQuad(tracked,found.corners):found.corners;
+        scanLiveSnapshotRef.current={corners:found.corners,at:performance.now(),width:video.videoWidth,
+         height:video.videoHeight,zoom:scanZoomRef.current,facing:cameraFacing,geometry};
         setScanLiveCorners(tracked);setScanLiveStatus('tracking');
        }
       }else{
@@ -247,16 +260,16 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       }
       previous=found.corners;
      }else{
-      previous=null;streak=0;misses++;
+      previous=null;streak=0;misses++;scanLiveSnapshotRef.current=null;
       if(misses>=2){tracked=null;scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
      }
     }catch(error){
-     previous=null;streak=0;misses++;
+     previous=null;streak=0;misses++;scanLiveSnapshotRef.current=null;
      if(misses>=2){tracked=null;scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('unavailable');}
      console.warn('Scanner live edges unavailable; manual capture remains available:',error);
      nextDelay=2100;
     }
-   }
+   }else{previous=null;tracked=null;streak=0;misses=0;geometry='';scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
    if(!disposed)timeout=window.setTimeout(check,nextDelay);
   };
   timeout=window.setTimeout(check,500);
@@ -331,6 +344,14 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    scanSharpnessDraft,scanSharpnessLevelDraft,scanOpsDraft,scanColorDraft]);
  const visible=useMemo(()=>pages.filter(p=>currentFolder==='*'||p.folderId===currentFolder).sort((a,b)=>a.order-b.order||a.createdAt-b.createdAt),[pages,currentFolder]);
  const chosen=visible.filter(p=>selection.includes(p.id));
+ const pdfOptions:PdfExportOptions={paper,landscape,marginMm:margin,customWidthMm:customW,customHeightMm:customH,
+  twoPerPage,idCardPrintSize,idCardLayout:idCardPrintSize?idCardLayout:undefined};
+ const [printWidth,printHeight]=paperSize(pdfOptions);
+ let idPrintPages:IdCardPagePlan[]=[],idPrintError='';
+ if(idCardPrintSize&&chosen.length){try{
+  idPrintPages=planIdCardPages(printWidth,printHeight,margin*72/25.4,chosen.length,idCardLayout);
+ }catch(e){idPrintError=e instanceof Error?e.message:String(e);}}
+
  const scopeName=currentFolder==='*'?'Toàn bộ':currentFolder===''?'Chưa phân loại':folders.find(f=>f.id===currentFolder)?.name||'Thư mục';
  const task=async(label:string,run:()=>Promise<void>)=>{if(working)return;setWorking(true);setProblem('');setNotice(label);try{await run();}catch(e){setProblem(e instanceof Error?e.message:String(e));setNotice('');}finally{setWorking(false);}};
  const importFiles=async(files:FileList|null)=>{if(!files?.length)return;const list=Array.from(files).slice(0,30);
@@ -497,7 +518,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    const snapshot=scanLiveSnapshotRef.current;
    const live=snapshot&&performance.now()-snapshot.at<1600&&
     snapshot.width===video.videoWidth&&snapshot.height===video.videoHeight&&
-    Math.abs(snapshot.zoom-scanZoomRef.current)<.01&&snapshot.facing===cameraFacing&&validCorners(snapshot.corners)
+    Math.abs(snapshot.zoom-scanZoomRef.current)<.01&&snapshot.facing===cameraFacing&&snapshot.geometry===scanFrameGeometry(video)&&validCorners(snapshot.corners)
     ?snapshot.corners.map(p=>({...p})) as ScanCorners:null;
    const date=Date.now(),sequence=++scanCaptureCounter.current;
    scanPendingFrames.current.push({canvas,id:newScanId(),time:date,
@@ -719,6 +740,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   });
  };
  const exportSelected=async(kind:'pdf'|'images')=>{if(!chosen.length)return;
+  if(kind==='pdf'&&idPrintError){setProblem(idPrintError);return;}
   if(editingHasUnsavedCorners&&chosen.some(p=>p.id===editingId)){
    setProblem('Bốn góc hoặc bộ lọc của ảnh đang chỉnh chưa được lưu. Hãy bấm “Làm phẳng & lưu bản scan” trước khi xuất.');
    return;
@@ -729,8 +751,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    try{const imgs:Blob[]=[];
     for(let i=0;i<chosen.length;i++){setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(await getProcessed(chosen[i]));}
     if(kind==='pdf'){
-     const opts:PdfExportOptions={paper,landscape,marginMm:margin,customWidthMm:customW,customHeightMm:customH,twoPerPage,idCardPrintSize:twoPerPage&&idCardPrintSize};
-     const result=await createScannerPdf(imgs,opts);await saveToDevice(result,`HNLMark_Scan_${Date.now()}.pdf`);
+     const result=await createScannerPdf(imgs,pdfOptions);await saveToDevice(result,`HNLMark_Scan_${Date.now()}.pdf`);
     }else if(imgs.length===1){await saveToDevice(imgs[0],`HNLMark_Scan_${tidy(chosen[0].name)}.jpg`);}else{
      const zip=new JSZip();imgs.forEach((img,i)=>zip.file(`${String(i+1).padStart(2,'0')}_${tidy(chosen[i].name)}.jpg`,img));
      const result=await zip.generateAsync({type:'blob',compression:'STORE'});await saveToDevice(result,`HNLMark_Scan_${Date.now()}.zip`);
@@ -1112,9 +1133,12 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      {paper==='custom'&&<div className="grid grid-cols-2 gap-2"><label className="text-xs">Rộng (mm)<input type="number" min={60} max={420} value={customW} onChange={e=>setCustomW(Number(e.target.value))} className="block w-full mt-1 bg-[#101E32] border border-white/15 rounded-lg h-10 px-2"/></label>
        <label className="text-xs">Cao (mm)<input type="number" min={60} max={594} value={customH} onChange={e=>setCustomH(Number(e.target.value))} className="block w-full mt-1 bg-[#101E32] border border-white/15 rounded-lg h-10 px-2"/></label></div>}
      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={landscape} onChange={e=>setLandscape(e.target.checked)} className="accent-[#E2B74B]"/>Khổ giấy ngang</label>
-     <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={twoPerPage} onChange={e=>setTwoPerPage(e.target.checked)} className="accent-[#E2B74B]"/>Hai ảnh cạnh nhau trên một trang (CCCD mặt trước/sau)</label>
-     {twoPerPage&&<label className="flex gap-2 items-start text-xs rounded-lg border border-[#E2B74B]/30 p-2 bg-[#E2B74B]/5"><input type="checkbox" checked={idCardPrintSize} onChange={e=>setIdCardPrintSize(e.target.checked)} className="accent-[#E2B74B] mt-0.5"/><span><strong>In CCCD đúng kích thước 85,60 × 53,98 mm</strong><span className="block text-[11px] text-[#94A3B8]">Ảnh scan đã cắt đúng mép thẻ; chọn in 100% / Actual size, không chọn Fit to page.</span></span></label>}
-     <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length} onClick={()=>void exportSelected('pdf')} className="min-h-11 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
+     <label className="flex gap-2 items-start text-xs rounded-lg border border-[#E2B74B]/30 p-2 bg-[#E2B74B]/5"><input type="checkbox" checked={idCardPrintSize} onChange={e=>setIdCardPrintSize(e.target.checked)} className="accent-[#E2B74B] mt-0.5"/><span><strong>In CCCD đúng kích thước (một hoặc nhiều người)</strong></span></label>
+     {!idCardPrintSize&&<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={twoPerPage} onChange={e=>setTwoPerPage(e.target.checked)} className="accent-[#E2B74B]"/>Hai ảnh cạnh nhau trên một trang</label>}
+     {idCardPrintSize&&<IdCardPrintSettings options={idCardLayout} onChange={setIdCardLayout} width={printWidth} height={printHeight}
+       marginMm={margin} pages={idPrintPages} error={idPrintError}
+       images={chosen.map(p=>({name:p.name,url:p.processed?displayUrls[p.id]:undefined}))}/>}
+     <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length||!!idPrintError} onClick={()=>void exportSelected('pdf')} className="min-h-11 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
        <button disabled={working||!chosen.length} onClick={()=>void exportSelected('images')} className="min-h-11 rounded-xl bg-[#17253D] border border-white/10 text-white text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileImage size={18}/>Lưu ảnh / ZIP</button></div>
    </div>
    <div className="rounded-2xl bg-[#0D1729] border border-white/10 p-3 space-y-3">
