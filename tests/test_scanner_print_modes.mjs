@@ -42,11 +42,11 @@ const a=new AbortController();a.abort();await assert.rejects(applyScanPrintTone(
 await assert.rejects(applyScanPrintTone(new Uint8ClampedArray(3),1,1,'print-color'),/Sai kích thước/);pass('malformed dimensions rejected');
 const ui=fs.readFileSync(new URL('../studio-ui/src/components/scanner/DocumentScannerScreen.tsx',import.meta.url),'utf8');
 const scan=fs.readFileSync(new URL('../studio-ui/src/services/documentScanner.ts',import.meta.url),'utf8');
-for(const v of ["id:'print-color',name:'In rõ – màu'","id:'print-gray',name:'In rõ – đen trắng'","useState<'saved'|ScanPrintMode>('saved')","kind==='pdf'&&isScanPrintMode(pdfPrintMode)","renderScanPrintCopy(firstPrintPage,pdfPrintMode,controller.signal,760)","await getPrintCopy(chosen[i],pdfPrintMode,controller.signal)","FILTERS.some(x=>x.id===page.filter)"])assert.ok(ui.includes(v),v);
+for(const v of ["id:'print-color',name:'In rõ – màu'","id:'print-gray',name:'In rõ – đen trắng'","useState<'saved'|ScanPrintMode>('saved')","kind==='pdf'&&isScanPrintMode(pdfPrintMode)","renderScanPrintCopy(firstPrintPage,pdfPrintMode,controller.signal,760,printProfile)","await getPrintCopy(chosen[i],pdfPrintMode,controller.signal,printProfile)","FILTERS.some(x=>x.id===page.filter)"])assert.ok(ui.includes(v),v);
 const block=ui.split(' const getPrintCopy=')[1].split(' const exportSelected=')[0];
 assert.ok(block.includes('unchangedScanProcessingInputs(current,latest)'));assert.ok(!/await putScan\(|saveProcessedScanIfCurrent\(/.test(block));
 const fn=scan.split('export async function renderScanPrintCopy')[1].split('export interface PdfExportOptions')[0];
-assert.ok(fn.includes('flattenDocument(page.original,page.corners,mode,signal'));assert.ok(fn.includes("renderQuality:'high'"));
+assert.ok(fn.includes('flattenDocument(page.original,page.corners,mode,signal'));assert.ok(fn.includes("renderQuality:config.quality"));
 assert.ok(fn.includes('operations:page.transformOps,warpGrid:page.warpGrid'));
 assert.ok(scan.indexOf('await correctScanIllumination(out')<scan.indexOf('await applyScanPrintTone(out')&&scan.indexOf('await applyScanPrintTone(out')<scan.indexOf('await sharpenScanPixels(out'));
 pass('PDF preset defaults, live preview, source geometry, no cache write, concurrency guard and restore wiring');

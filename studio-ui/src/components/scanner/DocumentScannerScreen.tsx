@@ -1,10 +1,11 @@
-import {isScanPrintMode,type ScanPrintMode} from '../../services/scannerEdits';
+import {isScanPrintMode,type ScanPrintMode,readPrintProfile,type ScanPrintProfile} from '../../services/scannerEdits';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import JSZip from 'jszip';
 import {ArrowDown,ArrowLeft,ArrowUp,Camera,Download,FileImage,FileText,Folder,FolderPlus,ImagePlus,Loader2,Move,RotateCcw,RotateCw,FlipHorizontal,FlipVertical,Save,ScanLine,Trash2,Upload,X,ChevronDown,ChevronRight} from 'lucide-react';
 import {saveToDevice} from '../../services/deviceBridge';
 import {IdCardPrintSettings} from './IdCardPrintSettings';
+import {ScanPrintControls} from './ScanPrintControls';
 import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdCardPagePlan} from '../../services/scannerPrintLayout';
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
 import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measureScannerAutoFrame,pauseScannerAuto,scannerAutoFinalFrameMatches,
@@ -60,7 +61,10 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [working,setWorking]=useState(false),[notice,setNotice]=useState(''),[problem,setProblem]=useState('');
  const [paper,setPaper]=useState<ScanPaper>('A4'),[landscape,setLandscape]=useState(false);
  const [pdfPrintMode,setPdfPrintMode]=useState<'saved'|ScanPrintMode>('saved');
- const [printPreview,setPrintPreview]=useState<{url:string;error:string}>({url:'',error:''});
+ const [printProfile,setPrintProfile]=useState<ScanPrintProfile>(()=>readPrintProfile());
+ const [printPreviewPageId,setPrintPreviewPageId]=useState('');
+ const [printCompare,setPrintCompare]=useState<'saved'|'print'>('print');
+ const [printPreview,setPrintPreview]=useState<{url:string;error:string;key:string}>({url:'',error:'',key:''});
  const [twoPerPage,setTwoPerPage]=useState(false),[idCardPrintSize,setIdCardPrintSize]=useState(false),[margin,setMargin]=useState(10);
  const [customW,setCustomW]=useState(210),[customH,setCustomH]=useState(297);
  const [idCardLayout,setIdCardLayout]=useState<IdCardLayoutOptions>({...DEFAULT_ID_CARD_LAYOUT});
@@ -414,17 +418,21 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    scanSharpnessDraft,scanSharpnessLevelDraft,scanQualityDraft,scanOpsDraft,scanColorDraft]);
  const visible=useMemo(()=>pages.filter(p=>currentFolder==='*'||p.folderId===currentFolder).sort((a,b)=>a.order-b.order||a.createdAt-b.createdAt),[pages,currentFolder]);
  const chosen=visible.filter(p=>selection.includes(p.id));
- const firstPrintPage=chosen[0];
- // Preview first selected page using the same temporary-copy recipe as PDF.
+ const firstPrintPage=chosen.find(p=>p.id===printPreviewPageId)||chosen[0];
+ const printPreviewKey=firstPrintPage?JSON.stringify([firstPrintPage.id,pdfPrintMode,printProfile]):'';
+ // Any selected page can be compared with the saved scan. Debounce sliders,
+ // abort stale jobs, and use the very same immutable profile for PDF rendering.
  useEffect(()=>{
-  setPrintPreview({url:'',error:''});
+  setPrintPreview({url:'',error:'',key:''});
   if(working||!firstPrintPage||!isScanPrintMode(pdfPrintMode))return;
   let canceled=false,url='';const controller=new AbortController();
-  void renderScanPrintCopy(firstPrintPage,pdfPrintMode,controller.signal,760)
-   .then(blob=>{if(canceled)return;url=URL.createObjectURL(blob);setPrintPreview({url,error:''});})
-   .catch(e=>{if(!canceled)setPrintPreview({url:'',error:e instanceof Error?e.message:String(e)});});
-  return()=>{canceled=true;controller.abort();if(url)URL.revokeObjectURL(url);};
- },[firstPrintPage,pdfPrintMode,working]);
+  const timer=window.setTimeout(()=>{
+   void renderScanPrintCopy(firstPrintPage,pdfPrintMode,controller.signal,760,printProfile)
+    .then(blob=>{if(canceled)return;url=URL.createObjectURL(blob);setPrintPreview({url,error:'',key:printPreviewKey});})
+    .catch(e=>{if(!canceled)setPrintPreview({url:'',error:e instanceof Error?e.message:String(e),key:printPreviewKey});});
+  },180);
+  return()=>{canceled=true;controller.abort();window.clearTimeout(timer);if(url)URL.revokeObjectURL(url);};
+ },[firstPrintPage,pdfPrintMode,working,printProfile,printPreviewKey]);
  const pdfOptions:PdfExportOptions={paper,landscape,marginMm:margin,customWidthMm:customW,customHeightMm:customH,
   twoPerPage,idCardPrintSize,idCardLayout:idCardPrintSize?idCardLayout:undefined};
  const [printWidth,printHeight]=paperSize(pdfOptions);
@@ -843,11 +851,11 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    setShowResult(false);setNotice('Đã thêm một vùng từ ảnh gốc. Kéo bốn góc để chọn tài liệu tiếp theo.');
   });
  };
- const getPrintCopy=async(p:ScanPage,mode:ScanPrintMode,signal:AbortSignal)=>{
+ const getPrintCopy=async(p:ScanPage,mode:ScanPrintMode,signal:AbortSignal,profile:ScanPrintProfile)=>{
   if(p.autoProcessPending)await scanAutoDetectQueue.current.catch(()=>{});
   const latest=await getScan(p.id);
   if(!latest)throw Error('Trang tài liệu đã bị xóa trước khi xuất');
-  const result=await renderScanPrintCopy(latest,mode,signal);
+  const result=await renderScanPrintCopy(latest,mode,signal,undefined,profile);
   const current=await getScan(p.id);
   if(!current||!unchangedScanProcessingInputs(current,latest))
    throw Error('Trang scan đã thay đổi trong khi tạo bản in. Hãy thử lại.');
@@ -864,7 +872,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    const controller=new AbortController();abortProcessing.current=controller;
    try{const imgs:Blob[]=[];
     for(let i=0;i<chosen.length;i++){setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(kind==='pdf'&&isScanPrintMode(pdfPrintMode)?
-      await getPrintCopy(chosen[i],pdfPrintMode,controller.signal):await getProcessed(chosen[i]));}
+      await getPrintCopy(chosen[i],pdfPrintMode,controller.signal,printProfile):await getProcessed(chosen[i]));}
     if(controller.signal.aborted)throw Error('Đã hủy xử lý ảnh');
     if(kind==='pdf'){
      const result=await createScannerPdf(imgs,pdfOptions);await saveToDevice(result,`HNLMark_Scan_${Date.now()}.pdf`);
@@ -1274,11 +1282,25 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
          <option value="saved">Theo bản scan đã lưu</option><option value="print-color">In rõ – màu</option><option value="print-gray">In rõ – đen trắng</option>
        </select></label>
      {isScanPrintMode(pdfPrintMode)&&<div className="rounded-lg border border-white/10 p-2 space-y-2 text-xs">
-       <p className="text-[#AEBBD0]">Dùng ảnh gốc và vùng cắt/xoay đã lưu, thay bộ lọc màu riêng bằng chế độ in; tối đa 3000 px. Không đổi ảnh đã lưu. Có thể giảm họa tiết nhạt.</p>
-       {firstPrintPage&&!working&&<div className="space-y-1"><p className="text-[#E2B74B]">Xem thử trang đầu</p>
-         {printPreview.url?<img src={printPreview.url} alt="Xem thử bản in trang đầu" className="max-h-44 max-w-full mx-auto object-contain rounded bg-white"/>:
-           <p className="text-[11px] text-[#AEBBD0]">{printPreview.error||'Đang tạo bản xem trước…'}</p>}
+       <p className="text-[#AEBBD0]">Chỉ áp dụng khi xuất PDF; không đổi bản scan đã lưu. Có thể giảm họa tiết nhạt.</p>
+       {firstPrintPage&&!working&&<div className="space-y-2">
+         <label className="block text-xs text-[#AEBBD0]">Trang xem thử
+           <select aria-label="Trang xem thử" value={firstPrintPage.id} onChange={e=>{setPrintPreviewPageId(e.target.value);setPrintCompare('print');}}
+            className="block w-full min-w-0 mt-1 bg-[#101E32] border border-white/15 rounded-lg h-9 px-2">
+             {chosen.map((p,i)=><option key={p.id} value={p.id}>{i+1}. {p.name}</option>)}
+           </select>
+         </label>
+         <div className="grid grid-cols-2 rounded-lg overflow-hidden border border-white/10">
+           <button type="button" aria-pressed={printCompare==='saved'&&!!firstPrintPage.processed} disabled={!firstPrintPage.processed}
+             onClick={()=>setPrintCompare('saved')} className={`min-h-10 text-xs disabled:opacity-40 ${printCompare==='saved'&&firstPrintPage.processed?'bg-[#E2B74B] text-[#071121] font-semibold':'bg-[#101E32]'}`}>Bản đã lưu</button>
+           <button type="button" aria-pressed={printCompare==='print'||!firstPrintPage.processed} onClick={()=>setPrintCompare('print')}
+             className={`min-h-10 text-xs ${printCompare==='print'||!firstPrintPage.processed?'bg-[#E2B74B] text-[#071121] font-semibold':'bg-[#101E32]'}`}>Bản in</button>
+         </div>
+         {printCompare==='saved'&&firstPrintPage.processed?<img src={displayUrls[firstPrintPage.id]} alt="Xem thử bản scan đã lưu" className="max-h-52 w-full mx-auto object-contain rounded bg-white"/>:
+           printPreview.key===printPreviewKey&&printPreview.url?<img src={printPreview.url} alt="Xem thử bản in trang chọn" className="max-h-52 w-full mx-auto object-contain rounded bg-white"/>:
+           <p role="status" className="text-[11px] text-[#AEBBD0] min-h-8">{printPreview.key===printPreviewKey&&printPreview.error||'Đang tạo bản xem trước…'}</p>}
        </div>}
+       <ScanPrintControls profile={printProfile} onChange={setPrintProfile} disabled={working}/>
      </div>}
      <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length||!!idPrintError} onClick={()=>void exportSelected('pdf')} className="min-h-11 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
        <button disabled={working||!chosen.length} onClick={()=>void exportSelected('images')} className="min-h-11 rounded-xl bg-[#17253D] border border-white/10 text-white text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileImage size={18}/>Lưu ảnh / ZIP</button></div>

@@ -1,7 +1,7 @@
 import {idCardPrintLayout,planIdCardPages,type IdCardLayoutOptions} from './scannerPrintLayout';
 /** HNL Mark offline scanner: no network, no OCR, source blobs retained unmodified. */
 import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanColor,correctScanIllumination,
- applyScanPrintTone,isScanPrintMode,type ScanPrintMode,
+ applyScanPrintTone,isScanPrintMode,type ScanPrintMode,safePrintProfile,type ScanPrintProfile,
  type ScanImageOp,type ScanColorAdjust} from './scannerEdits';
 export type ScanPoint = {x:number;y:number};
 export type ScanCorners = [ScanPoint,ScanPoint,ScanPoint,ScanPoint]; // TL, TR, BR, BL
@@ -1619,7 +1619,7 @@ export async function sharpenScanPixels(pixels:Uint8ClampedArray,w:number,h:numb
 }
 
 export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanFilter,signal?:AbortSignal,
- options?:{operations?:ScanImageOp[];adjustments?:ScanColorAdjust;sharpness?:ScanSharpness;sharpnessLevel?:number;warpGrid?:ScanWarpGrid|null;previewMaxEdge?:number;renderQuality?:ScanQuality}):Promise<Blob>{
+ options?:{operations?:ScanImageOp[];adjustments?:ScanColorAdjust;sharpness?:ScanSharpness;sharpnessLevel?:number;warpGrid?:ScanWarpGrid|null;previewMaxEdge?:number;renderQuality?:ScanQuality;printStrength?:number}):Promise<Blob>{
  if(!validCorners(corners))throw Error('Vùng quét không hợp lệ. Hãy chỉnh lại 4 góc.');
  if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
  const limits=scanRenderLimits(options?.renderQuality,options?.previewMaxEdge);
@@ -1651,8 +1651,8 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
   if(y%24===0)await new Promise<void>(resolve=>setTimeout(resolve,0)); // keep Android UI responsive
  }
  if(filter==='shadow'||filter==='clean-paper'||printMode){
-  await correctScanIllumination(out,w,h,filter==='shadow'?'shadow':'clean-paper',signal);
-  if(isScanPrintMode(filter))await applyScanPrintTone(out,w,h,filter,signal);
+  await correctScanIllumination(out,w,h,filter==='shadow'?'shadow':'clean-paper',signal,printMode?options?.printStrength:undefined);
+  if(isScanPrintMode(filter))await applyScanPrintTone(out,w,h,filter,signal,options?.printStrength);
   if(adjustments.brightness!==100||adjustments.contrast!==100||adjustments.saturation!==100)for(let y=0;y<h;y++){
    if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
    for(let x=0;x<w;x++){const i=(y*w+x)*4;const p=adjustScanRgb(out[i],out[i+1],out[i+2],adjustments);
@@ -1669,12 +1669,14 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
 
 /** Render a temporary print copy from verified saved geometry, not a second
  * encode of the cached JPEG. The original and saved scan remain unchanged. */
-export async function renderScanPrintCopy(page:ScanPage,mode:ScanPrintMode,signal?:AbortSignal,previewMaxEdge?:number):Promise<Blob>{
+export async function renderScanPrintCopy(page:ScanPage,mode:ScanPrintMode,signal?:AbortSignal,previewMaxEdge?:number,profile?:ScanPrintProfile):Promise<Blob>{
  if(page.autoProcessPending||(!page.processed&&page.detectionConfidence!=='estimated'))
   throw Error('Hãy kiểm tra bốn góc và lưu bản scan trước khi tối ưu bản in.');
+ const config=safePrintProfile(profile);
  return flattenDocument(page.original,page.corners,mode,signal,{
   operations:page.transformOps,warpGrid:page.warpGrid,sharpness:'auto',
-  sharpnessLevel:Math.max(65,scanSharpnessPercent(page)),renderQuality:'high',previewMaxEdge
+  sharpnessLevel:config.sharpness??Math.max(65,scanSharpnessPercent(page)),renderQuality:config.quality,previewMaxEdge,
+  printStrength:config.strength,adjustments:{brightness:config.brightness,contrast:config.contrast,saturation:100}
  });
 }
 

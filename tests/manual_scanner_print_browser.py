@@ -88,6 +88,8 @@ with sync_playwright() as pw:
       const gray=await scan.renderScanPrintCopy(page,'print-gray');
       const preview=await scan.renderScanPrintCopy(page,'print-gray',undefined,760);
       const saved=await scan.flattenDocument(original,corners,'color',undefined,{renderQuality:'high',sharpness:'off'});
+      const config={strength:55,brightness:96,contrast:108,sharpness:42,quality:'standard'};
+      const custom=await scan.renderScanPrintCopy(page,'print-gray',undefined,undefined,config);
       const dimensions=async b=>{const bmp=await createImageBitmap(b);const result=[bmp.width,bmp.height];bmp.close();return result};
       const opts={paper:'A4',landscape:false,marginMm:10,customWidthMm:210,customHeightMm:297,twoPerPage:false,
         idCardPrintSize:true,idCardLayout:{...layout.DEFAULT_ID_CARD_LAYOUT,peoplePerPage:2,peopleColumns:1,alignY:'top'}};
@@ -95,8 +97,9 @@ with sync_playwright() as pw:
       if(await page.processed.text()!=='unchanged'||page.filter!=='color')throw Error('mutated saved record');
       // Seed only this disposable browser's local database with the actual JPEG.
       await scan.putScan({...page,processed:saved,renderQuality:'high'});
+      await scan.putScan({...page,id:'synthetic-print-2',name:'TEST - synthetic second',order:2,processed:saved,renderQuality:'high'});
       return {color:await encode(color),gray:await encode(gray),saved:await encode(saved),preview:await encode(preview),
-        pdf:await encode(pdf),dims:await dimensions(color),grayDims:await dimensions(gray),previewDims:await dimensions(preview),elapsedMs:Math.round(performance.now()-t0)};
+        custom:await encode(custom),customDims:await dimensions(custom),pdf:await encode(pdf),dims:await dimensions(color),grayDims:await dimensions(gray),previewDims:await dimensions(preview),elapsedMs:Math.round(performance.now()-t0)};
     }""",base64.b64encode(source).decode())
     # Exercise the actual screen via its documented accessible controls.
     page.get_by_role("button",name="Đóng camera về trang chính").click()
@@ -107,19 +110,77 @@ with sync_playwright() as pw:
     select=page.get_by_role("combobox",name="Chất lượng bản in PDF")
     assert select.input_value()=="saved"
     select.select_option("print-gray")
-    preview=page.get_by_alt_text("Xem thử bản in trang đầu")
+    preview=page.get_by_alt_text("Xem thử bản in trang chọn")
     preview.wait_for(timeout=30000)
     preview.scroll_into_view_if_needed()
     assert preview.evaluate("async(e)=>{await e.decode();return e.naturalWidth>0}")
     page.screenshot(path=str(OUT/"mobile-print-preview.png"))
+    # Exercise actual controls and export, not merely a direct service invocation.
+    page.get_by_role("button",name="Bản đã lưu",exact=True).click()
+    page.get_by_alt_text("Xem thử bản scan đã lưu").wait_for()
+    page.get_by_role("button",name="Bản in",exact=True).click()
+    page.get_by_role("combobox",name="Trang xem thử").select_option("synthetic-print-2")
+    page.get_by_text("Tinh chỉnh bản in",exact=True).click()
+    def set_range(label,value):
+        control=page.get_by_role("slider",name=label,exact=True)
+        current=int(control.input_value())
+        for _ in range(abs(current-value)):
+            control.press("ArrowRight" if value>current else "ArrowLeft")
+        assert int(control.input_value())==value
+    set_range("Làm sạch nền / rõ chữ",55)
+    set_range("Độ sáng",96)
+    set_range("Tương phản",108)
+    page.get_by_role("checkbox",name="Độ nét tự động",exact=True).uncheck()
+    set_range("Độ nét thủ công",42)
+    page.get_by_role("combobox",name="Độ phân giải PDF").select_option("standard")
+    page.get_by_role("button",name="Lưu cấu hình in",exact=True).click()
+    page.get_by_text("Đã lưu cấu hình trên thiết bị.",exact=True).wait_for()
+    preview.wait_for(timeout=30000)
+    preview.scroll_into_view_if_needed()
+    assert preview.evaluate("async(e)=>{await e.decode();return e.naturalWidth>0}")
+    page.screenshot(path=str(OUT/"mobile-custom-preview.png"))
+    page.get_by_text("Tinh chỉnh bản in",exact=True).scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT/"mobile-custom-controls.png"))
+    page.get_by_text("In CCCD đúng kích thước (một hoặc nhiều người)",exact=True).click()
+    with page.expect_download(timeout=60000) as event:
+        page.get_by_role("button",name="Xuất PDF",exact=True).click()
+    event.value.save_as(OUT/"synthetic-ui-custom.pdf")
+    preview.wait_for(timeout=30000)
+    saved_unchanged=page.evaluate("""async (expected)=>{
+      const scan=await import('/src/services/documentScanner.ts');
+      const encode=async b=>await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(b);});
+      for(const id of ['synthetic-print','synthetic-print-2']){
+       const p=await scan.getScan(id);
+       if(!p||p.filter!=='color'||await encode(p.original)!==expected.original||await encode(p.processed)!==expected.saved)return false;
+      }
+      return true;
+    }""",{"saved":result["saved"],"original":base64.b64encode(source).decode()})
+    assert saved_unchanged
     # Verify landscape screen is still usable, with the same real preview.
     page.set_viewport_size({"width":844,"height":390})
     preview.scroll_into_view_if_needed()
     page.screenshot(path=str(OUT/"landscape-print-preview.png"))
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("button",name="Đóng camera về trang chính").click()
+    page.get_by_role("button",name="Thư viện",exact=True).click()
+    page.get_by_role("button",name="Quét tài liệu / CCCD").click()
+    page.get_by_alt_text("TEST - synthetic only",exact=True).wait_for(timeout=15000)
+    page.get_by_role("button",name="Chọn tất cả",exact=True).click()
+    select=page.get_by_role("combobox",name="Chất lượng bản in PDF")
+    assert select.input_value()=="saved"
+    select.select_option("print-gray")
+    page.get_by_text("Tinh chỉnh bản in",exact=True).click()
+    assert page.get_by_role("slider",name="Làm sạch nền / rõ chữ").input_value()=="55"
+    assert page.get_by_role("slider",name="Độ nét thủ công").input_value()=="42"
+    assert page.get_by_role("combobox",name="Độ phân giải PDF").input_value()=="standard"
+    page.get_by_role("button",name="Mặc định",exact=True).click()
+    assert page.get_by_role("slider",name="Làm sạch nền / rõ chữ").input_value()=="100"
+    assert page.get_by_role("checkbox",name="Độ nét tự động",exact=True).is_checked()
     browser.close()
 assert result["dims"]==[W,H] and result["grayDims"]==[W,H],result["dims"]
 assert max(result["previewDims"])<=760
-for mode in ["saved","color","gray","preview"]:
+assert result["customDims"]==[2200,1388],result["customDims"]
+for mode in ["saved","color","gray","preview","custom"]:
     data=base64.b64decode(result[mode]);(OUT/(mode+".jpg")).write_bytes(data)
     image=Image.open(io.BytesIO(data));assert PAYLOAD in decode(image),mode
     print("PASS real JPEG QR",mode,image.size,len(data))
@@ -139,5 +200,19 @@ for p in doc:
     p.get_pixmap(matrix=fitz.Matrix(1,1),alpha=False).save(str(OUT/f"A4-page-{p.number+1}.png"))
 assert count==6
 print("PASS real PDF 2 A4 pages, six cards 85.60×53.98 mm, all six QR decode at 300 dpi")
-print("PASS actual scanner UI at 390×844, opt-in gray preset and rendered preview")
+ui_doc=fitz.open(OUT/"synthetic-ui-custom.pdf")
+ui_count=0
+custom_bytes=base64.b64decode(result["custom"])
+for p in ui_doc:
+    for img in p.get_image_info(xrefs=True):
+        assert (img["width"],img["height"])==(2200,1388)
+        assert ui_doc.xref_stream_raw(img["xref"])==custom_bytes
+        rect=fitz.Rect(img["bbox"])
+        assert abs(rect.width*25.4/72-85.60)<.02 and abs(rect.height*25.4/72-53.98)<.02
+        raster=p.get_pixmap(matrix=fitz.Matrix(300/72,300/72),clip=rect,alpha=False)
+        assert PAYLOAD in decode(Image.frombytes("RGB",(raster.width,raster.height),raster.samples))
+        ui_count+=1
+assert ui_count==2,ui_count
+print("PASS actual UI PDF export with custom settings, two exact JPEGs and QR decode 2/2 at 300 dpi; source and saved JPEG unchanged")
+print("PASS actual scanner UI at 390×844 and 844×390, page chooser, saved/print comparison, stored profile reload, opt-in only, reset")
 print("Elapsed real Canvas + PDF (desktop headless):",result["elapsedMs"],"ms")

@@ -86,12 +86,13 @@ const yieldUi=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
  * Bilinear interpolation is confidence weighted; unknown areas fade to no-op.
  * Upper-bound grid and sampling keep scratch memory independent of full size. */
 export async function correctScanIllumination(
- pixels:Uint8ClampedArray,w:number,h:number,mode:ScanIlluminationMode,signal?:AbortSignal
+ pixels:Uint8ClampedArray,w:number,h:number,mode:ScanIlluminationMode,signal?:AbortSignal,amount=100
 ):Promise<Uint8ClampedArray>{
  abort(signal);
  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||pixels.length!==w*h*4)
   throw Error('Sai kích thước dữ liệu ảnh khử bóng');
- if(w<24||h<24)return pixels;
+ const fraction=Number.isFinite(amount)?clamp(amount,0,100)/100:1;
+ if(w<24||h<24||fraction===0)return pixels;
  // Approximately 1/24 of the long edge; identical grid at preview/export scale.
  const cols=Math.max(2,Math.round(24*w/Math.max(w,h))),rows=Math.max(2,Math.round(24*h/Math.max(w,h)));
  const hist=new Uint16Array(cols*rows*64),samples=new Uint32Array(cols*rows),neutral=new Uint32Array(cols*rows);
@@ -127,7 +128,7 @@ export async function correctScanIllumination(
  const trusted=Array.from(trust).filter(v=>v>.4).length;
  if(trusted<Math.max(3,bg.length*.3))return pixels;
  const target=mode==='clean-paper'?248:237;
- const strength=mode==='clean-paper'?1:.88;
+ const strength=(mode==='clean-paper'?1:.88)*fraction;
  const maxGain=mode==='clean-paper'?2:1.8;
  // Precompute x interpolation indices, then use only four field samples/pixel.
  const x0=new Uint16Array(w),x1=new Uint16Array(w),xf=new Float32Array(w);
@@ -171,28 +172,56 @@ const PRINT_TONE=Uint8Array.from({length:256},(_,value)=>{
  const [a,b]=PRINT_TONE_POINTS[i-1],[c,d]=PRINT_TONE_POINTS[i];
  return Math.round(b+(d-b)*(value-a)/(c-a));
 });
-export async function applyScanPrintTone(pixels:Uint8ClampedArray,w:number,h:number,mode:ScanPrintMode,signal?:AbortSignal):Promise<Uint8ClampedArray>{
+export async function applyScanPrintTone(pixels:Uint8ClampedArray,w:number,h:number,mode:ScanPrintMode,signal?:AbortSignal,amount=100):Promise<Uint8ClampedArray>{
  abort(signal);
  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||pixels.length!==w*h*4)
   throw Error('Sai kích thước dữ liệu ảnh in');
+ const fraction=Number.isFinite(amount)?clamp(amount,0,100)/100:1;
+ if(mode==='print-color'&&fraction===0)return pixels;
  for(let y=0;y<h;y++){
   abort(signal);
   for(let x=0;x<w;x++){
    const i=(y*w+x)*4;if(pixels[i+3]<250)continue;
    const r=pixels[i],g=pixels[i+1],b=pixels[i+2],l=lum(r,g,b),
     hi=Math.max(r,g,b),lo=Math.min(r,g,b),v=PRINT_TONE[Math.round(l)];
-   if(mode==='print-gray'){pixels[i]=pixels[i+1]=pixels[i+2]=v;continue;}
+   if(mode==='print-gray'){pixels[i]=pixels[i+1]=pixels[i+2]=l+(v-l)*fraction;continue;}
    const neutral=1-clamp((hi-lo-10)/38,0,1);
    // Protect saturated regions; a common channel gain avoids hue shifts.
    const target=l+(v-l)*(.24+.76*neutral);
    const gain=clamp(target/Math.max(l,1),0,255/Math.max(hi,1));
    // Only nearly neutral highlights can converge to white. Dark strokes stay dark.
    const whiten=neutral*neutral*clamp((l-224)/24,0,1);
-   pixels[i]=r*gain+(255-r*gain)*whiten;
-   pixels[i+1]=g*gain+(255-g*gain)*whiten;
-   pixels[i+2]=b*gain+(255-b*gain)*whiten;
+   pixels[i]=r+(r*gain+(255-r*gain)*whiten-r)*fraction;
+   pixels[i+1]=g+(g*gain+(255-g*gain)*whiten-g)*fraction;
+   pixels[i+2]=b+(b*gain+(255-b*gain)*whiten-b)*fraction;
   }
   if(y%40===0)await yieldUi();
  }
  abort(signal);return pixels;
+}
+
+/** Temporary PDF-only settings. The stored preference contains numeric controls,
+ * never images, metadata, filenames or any document content. */
+export type ScanPrintProfile={
+ strength:number; brightness:number; contrast:number; sharpness:number|null; quality:'standard'|'high';
+};
+export const DEFAULT_PRINT_PROFILE:Readonly<ScanPrintProfile>=Object.freeze({
+ strength:100,brightness:100,contrast:100,sharpness:null,quality:'high'
+});
+export const SCAN_PRINT_PROFILE_KEY='hnlmark.scan.print-profile.v1';
+const bounded=(v:unknown,lo:number,hi:number,fallback:number)=>
+ typeof v==='number'&&Number.isFinite(v)?Math.round(Math.max(lo,Math.min(hi,v))):fallback;
+export function safePrintProfile(input:unknown):ScanPrintProfile{
+ const p=input&&typeof input==='object'?input as Partial<ScanPrintProfile>:{};
+ return {strength:bounded(p.strength,0,100,100),brightness:bounded(p.brightness,85,115,100),
+  contrast:bounded(p.contrast,80,120,100),sharpness:typeof p.sharpness==='number'&&Number.isFinite(p.sharpness)?
+   bounded(p.sharpness,0,100,65):null,quality:p.quality==='standard'?'standard':'high'};
+}
+export function readPrintProfile(storage?:Pick<Storage,'getItem'>):ScanPrintProfile{
+ try{return safePrintProfile(JSON.parse((storage??localStorage).getItem(SCAN_PRINT_PROFILE_KEY)||'null'));}
+ catch{return {...DEFAULT_PRINT_PROFILE};}
+}
+export function savePrintProfile(profile:ScanPrintProfile,storage?:Pick<Storage,'setItem'>):boolean{
+ try{(storage??localStorage).setItem(SCAN_PRINT_PROFILE_KEY,JSON.stringify(safePrintProfile(profile)));return true;}
+ catch{return false;}
 }
