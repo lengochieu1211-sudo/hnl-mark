@@ -158,3 +158,41 @@ export async function correctScanIllumination(
  }
  abort(signal);return pixels;
 }
+
+
+/** Print presets are optional derivatives, never the archival master.
+ * Grayscale uses a monotone tone curve, not a hard binary cutoff. Color mode
+ * makes near-neutral paper brighter while protecting chromatic stamps/marks. */
+export type ScanPrintMode='print-color'|'print-gray';
+export const isScanPrintMode=(value:unknown):value is ScanPrintMode=>value==='print-color'||value==='print-gray';
+const PRINT_TONE_POINTS=[[0,0],[48,24],[96,59],[144,122],[192,207],[230,250],[248,255],[255,255]] as const;
+const PRINT_TONE=Uint8Array.from({length:256},(_,value)=>{
+ let i=1;while(i<PRINT_TONE_POINTS.length-1&&value>PRINT_TONE_POINTS[i][0])i++;
+ const [a,b]=PRINT_TONE_POINTS[i-1],[c,d]=PRINT_TONE_POINTS[i];
+ return Math.round(b+(d-b)*(value-a)/(c-a));
+});
+export async function applyScanPrintTone(pixels:Uint8ClampedArray,w:number,h:number,mode:ScanPrintMode,signal?:AbortSignal):Promise<Uint8ClampedArray>{
+ abort(signal);
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||pixels.length!==w*h*4)
+  throw Error('Sai kích thước dữ liệu ảnh in');
+ for(let y=0;y<h;y++){
+  abort(signal);
+  for(let x=0;x<w;x++){
+   const i=(y*w+x)*4;if(pixels[i+3]<250)continue;
+   const r=pixels[i],g=pixels[i+1],b=pixels[i+2],l=lum(r,g,b),
+    hi=Math.max(r,g,b),lo=Math.min(r,g,b),v=PRINT_TONE[Math.round(l)];
+   if(mode==='print-gray'){pixels[i]=pixels[i+1]=pixels[i+2]=v;continue;}
+   const neutral=1-clamp((hi-lo-10)/38,0,1);
+   // Protect saturated regions; a common channel gain avoids hue shifts.
+   const target=l+(v-l)*(.24+.76*neutral);
+   const gain=clamp(target/Math.max(l,1),0,255/Math.max(hi,1));
+   // Only nearly neutral highlights can converge to white. Dark strokes stay dark.
+   const whiten=neutral*neutral*clamp((l-224)/24,0,1);
+   pixels[i]=r*gain+(255-r*gain)*whiten;
+   pixels[i+1]=g*gain+(255-g*gain)*whiten;
+   pixels[i+2]=b*gain+(255-b*gain)*whiten;
+  }
+  if(y%40===0)await yieldUi();
+ }
+ abort(signal);return pixels;
+}

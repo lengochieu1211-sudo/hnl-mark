@@ -1,10 +1,11 @@
 import {idCardPrintLayout,planIdCardPages,type IdCardLayoutOptions} from './scannerPrintLayout';
 /** HNL Mark offline scanner: no network, no OCR, source blobs retained unmodified. */
 import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanColor,correctScanIllumination,
+ applyScanPrintTone,isScanPrintMode,type ScanPrintMode,
  type ScanImageOp,type ScanColorAdjust} from './scannerEdits';
 export type ScanPoint = {x:number;y:number};
 export type ScanCorners = [ScanPoint,ScanPoint,ScanPoint,ScanPoint]; // TL, TR, BR, BL
-export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper'|'shadow'|'clean-paper'|'detail';
+export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper'|'shadow'|'clean-paper'|'detail'|ScanPrintMode;
 /** Local enhancement only. Cannot restore details absent from the camera original. */
 export type ScanSharpness = 'off'|'auto'|'text';
 export type ScanQuality='standard'|'high';
@@ -1630,7 +1631,8 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
  if(w*h>limits.maxPixels)throw Error('Ảnh quá lớn; hãy giảm độ phân giải trước khi quét');
  const bands=scanWarpBands(corners,options?.warpGrid),axis=options?.warpGrid?.axis||'vertical';
  const out=new Uint8ClampedArray(w*h*4);
- const illumination=filter==='shadow'||filter==='clean-paper';
+ const printMode=isScanPrintMode(filter);
+ const illumination=filter==='shadow'||filter==='clean-paper'||printMode;
  const adjustments=safeScanColor(options?.adjustments);
  for(let y=0;y<h;y++){
   if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
@@ -1648,8 +1650,9 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
   }
   if(y%24===0)await new Promise<void>(resolve=>setTimeout(resolve,0)); // keep Android UI responsive
  }
- if(filter==='shadow'||filter==='clean-paper'){
-  await correctScanIllumination(out,w,h,filter,signal);
+ if(filter==='shadow'||filter==='clean-paper'||printMode){
+  await correctScanIllumination(out,w,h,filter==='shadow'?'shadow':'clean-paper',signal);
+  if(isScanPrintMode(filter))await applyScanPrintTone(out,w,h,filter,signal);
   if(adjustments.brightness!==100||adjustments.contrast!==100||adjustments.saturation!==100)for(let y=0;y<h;y++){
    if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
    for(let x=0;x<w;x++){const i=(y*w+x)*4;const p=adjustScanRgb(out[i],out[i+1],out[i+2],adjustments);
@@ -1657,11 +1660,22 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
    if(y%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
  }
- await sharpenScanPixels(out,w,h,options?.sharpness||'off',signal,options?.sharpnessLevel,filter==='detail');
+ await sharpenScanPixels(out,w,h,options?.sharpness||'off',signal,options?.sharpnessLevel,filter==='detail'||printMode);
  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
  const ctx=canvas.getContext('2d');if(!ctx)throw Error('Không tạo được ảnh tài liệu');
  ctx.putImageData(new ImageData(out,w,h),0,0);
  return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Không thể xuất ảnh quét')),'image/jpeg',limits.jpegQuality));
+}
+
+/** Render a temporary print copy from verified saved geometry, not a second
+ * encode of the cached JPEG. The original and saved scan remain unchanged. */
+export async function renderScanPrintCopy(page:ScanPage,mode:ScanPrintMode,signal?:AbortSignal,previewMaxEdge?:number):Promise<Blob>{
+ if(page.autoProcessPending||(!page.processed&&page.detectionConfidence!=='estimated'))
+  throw Error('Hãy kiểm tra bốn góc và lưu bản scan trước khi tối ưu bản in.');
+ return flattenDocument(page.original,page.corners,mode,signal,{
+  operations:page.transformOps,warpGrid:page.warpGrid,sharpness:'auto',
+  sharpnessLevel:Math.max(65,scanSharpnessPercent(page)),renderQuality:'high',previewMaxEdge
+ });
 }
 
 export interface PdfExportOptions {paper:ScanPaper;landscape:boolean;marginMm:number;customWidthMm:number;customHeightMm:number;twoPerPage:boolean;idCardPrintSize?:boolean;idCardLayout?:IdCardLayoutOptions;}

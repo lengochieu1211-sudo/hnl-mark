@@ -46,6 +46,14 @@ const cloned=source.slice();
  const k=idx(215,125);assert.ok(detail[k]>detail[k+1]*3&&detail[k]>detail[k+2]*3);pass('colored mark remains colored, original immutable');
  await scan.flattenDocument(original,q,'detail',undefined,{renderQuality:'standard',sharpness:'off'});
  assert.equal(lastQuality,.94);pass('legacy JPEG encode selected explicitly');
+ const page={id:'sample',original,processed:new Blob(['cached']),corners:q,filter:'color',sharpness:'off',detectionConfidence:'estimated'};
+ const copy=await scan.renderScanPrintCopy(page,'print-color');
+ assert.equal(lastQuality,.97);assert.equal(lastPixels.width,W);assert.equal(lastPixels.height,H);assert.equal(page.filter,'color');assert.equal(await page.processed.text(),'cached');
+ assert.equal(copy.type,'image/jpeg');assert.deepEqual(source,cloned);pass('print copy uses original, high render and keeps saved derivative');
+ await scan.renderScanPrintCopy(page,'print-gray',undefined,760);
+ assert.equal(lastQuality,.94);for(let i=0;i<lastPixels.data.length;i+=4){assert.equal(lastPixels.data[i],lastPixels.data[i+1]);assert.equal(lastPixels.data[i+1],lastPixels.data[i+2]);}
+ pass('print preview runs same grayscale pipeline without changing record');
+ await assert.rejects(scan.renderScanPrintCopy({...page,autoProcessPending:true},'print-color'),/kiểm tra bốn góc/);pass('unsafe pending page rejected for print copy');
  const c=new AbortController();c.abort();await assert.rejects(scan.flattenDocument(original,q,'detail',c.signal,{renderQuality:'high'}),/Đã hủy/);pass('abort before decode');
  const ui=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScannerScreen.tsx'),'utf8');
  for(const fragment of ["id:'detail',name:'Nét chữ giữ màu'","renderQuality:'high'","renderQuality:scanQualityDraft","renderQuality:latest.renderQuality","renderQuality:safeScanQuality(page.renderQuality)","scanQualityDraft!==safeScanQuality(editing.renderQuality)","width:{ideal:3200},height:{ideal:2400}"])assert.ok(ui.includes(fragment),fragment);

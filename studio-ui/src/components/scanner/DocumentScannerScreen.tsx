@@ -1,3 +1,4 @@
+import {isScanPrintMode,type ScanPrintMode} from '../../services/scannerEdits';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import JSZip from 'jszip';
@@ -11,7 +12,7 @@ import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measure
 import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
- DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,safeScanQuality,
+ DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,renderScanPrintCopy,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,safeScanQuality,
  initScanWarpGrid,scanWarpOuterCorners,validScanWarp,transformScanWarpGrid,
  addApprovedScanRegions,addScanRegionManually,suggestMultipleDocumentEdges,suggestDocumentEdgesWithinRegion,
  removeScan,restoreScanBatch,updateScanBatch,estimateScanCornersIfUnedited,suggestDocumentEdges,reconcileSavedScanCorners,detectDocumentEdges,validCorners,scannerOrientedPreview,
@@ -31,6 +32,7 @@ const FILTERS:{id:ScanFilter;name:string}[]=[
  {id:'color',name:'Màu gốc'}, {id:'enhance',name:'Làm rõ'}, {id:'gray',name:'Thang xám'},
  {id:'bw',name:'Đen trắng'}, {id:'paper',name:'Giấy trắng'},
  {id:'shadow',name:'Khử bóng'}, {id:'clean-paper',name:'Nền sáng giữ màu'}, {id:'detail',name:'Nét chữ giữ màu'},
+ {id:'print-color',name:'In rõ – màu'}, {id:'print-gray',name:'In rõ – đen trắng'},
 ];
 const tidy=(v:string)=>v.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,70)||'Tai_lieu';
 const fileStem=(v:string)=>tidy(v.replace(/\.[^.]+$/,''));
@@ -57,6 +59,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [lensViewport,setLensViewport]=useState<{left:number;top:number}|null>(null);
  const [working,setWorking]=useState(false),[notice,setNotice]=useState(''),[problem,setProblem]=useState('');
  const [paper,setPaper]=useState<ScanPaper>('A4'),[landscape,setLandscape]=useState(false);
+ const [pdfPrintMode,setPdfPrintMode]=useState<'saved'|ScanPrintMode>('saved');
+ const [printPreview,setPrintPreview]=useState<{url:string;error:string}>({url:'',error:''});
  const [twoPerPage,setTwoPerPage]=useState(false),[idCardPrintSize,setIdCardPrintSize]=useState(false),[margin,setMargin]=useState(10);
  const [customW,setCustomW]=useState(210),[customH,setCustomH]=useState(297);
  const [idCardLayout,setIdCardLayout]=useState<IdCardLayoutOptions>({...DEFAULT_ID_CARD_LAYOUT});
@@ -410,6 +414,17 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    scanSharpnessDraft,scanSharpnessLevelDraft,scanQualityDraft,scanOpsDraft,scanColorDraft]);
  const visible=useMemo(()=>pages.filter(p=>currentFolder==='*'||p.folderId===currentFolder).sort((a,b)=>a.order-b.order||a.createdAt-b.createdAt),[pages,currentFolder]);
  const chosen=visible.filter(p=>selection.includes(p.id));
+ const firstPrintPage=chosen[0];
+ // Preview first selected page using the same temporary-copy recipe as PDF.
+ useEffect(()=>{
+  setPrintPreview({url:'',error:''});
+  if(working||!firstPrintPage||!isScanPrintMode(pdfPrintMode))return;
+  let canceled=false,url='';const controller=new AbortController();
+  void renderScanPrintCopy(firstPrintPage,pdfPrintMode,controller.signal,760)
+   .then(blob=>{if(canceled)return;url=URL.createObjectURL(blob);setPrintPreview({url,error:''});})
+   .catch(e=>{if(!canceled)setPrintPreview({url:'',error:e instanceof Error?e.message:String(e)});});
+  return()=>{canceled=true;controller.abort();if(url)URL.revokeObjectURL(url);};
+ },[firstPrintPage,pdfPrintMode,working]);
  const pdfOptions:PdfExportOptions={paper,landscape,marginMm:margin,customWidthMm:customW,customHeightMm:customH,
   twoPerPage,idCardPrintSize,idCardLayout:idCardPrintSize?idCardLayout:undefined};
  const [printWidth,printHeight]=paperSize(pdfOptions);
@@ -828,6 +843,16 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    setShowResult(false);setNotice('Đã thêm một vùng từ ảnh gốc. Kéo bốn góc để chọn tài liệu tiếp theo.');
   });
  };
+ const getPrintCopy=async(p:ScanPage,mode:ScanPrintMode,signal:AbortSignal)=>{
+  if(p.autoProcessPending)await scanAutoDetectQueue.current.catch(()=>{});
+  const latest=await getScan(p.id);
+  if(!latest)throw Error('Trang tài liệu đã bị xóa trước khi xuất');
+  const result=await renderScanPrintCopy(latest,mode,signal);
+  const current=await getScan(p.id);
+  if(!current||!unchangedScanProcessingInputs(current,latest))
+   throw Error('Trang scan đã thay đổi trong khi tạo bản in. Hãy thử lại.');
+  return result; // no putScan or cached JPEG write
+ };
  const exportSelected=async(kind:'pdf'|'images')=>{if(!chosen.length)return;
   if(kind==='pdf'&&idPrintError){setProblem(idPrintError);return;}
   if(editingHasUnsavedCorners&&chosen.some(p=>p.id===editingId)){
@@ -838,7 +863,9 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    if(chosen.length>30)throw Error('Hãy chọn tối đa 30 ảnh mỗi lần xuất để tránh hết RAM trên điện thoại');
    const controller=new AbortController();abortProcessing.current=controller;
    try{const imgs:Blob[]=[];
-    for(let i=0;i<chosen.length;i++){setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(await getProcessed(chosen[i]));}
+    for(let i=0;i<chosen.length;i++){setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(kind==='pdf'&&isScanPrintMode(pdfPrintMode)?
+      await getPrintCopy(chosen[i],pdfPrintMode,controller.signal):await getProcessed(chosen[i]));}
+    if(controller.signal.aborted)throw Error('Đã hủy xử lý ảnh');
     if(kind==='pdf'){
      const result=await createScannerPdf(imgs,pdfOptions);await saveToDevice(result,`HNLMark_Scan_${Date.now()}.pdf`);
     }else if(imgs.length===1){await saveToDevice(imgs[0],`HNLMark_Scan_${tidy(chosen[0].name)}.jpg`);}else{
@@ -1222,7 +1249,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
          className="min-w-0 bg-[#101E32] border border-white/15 rounded-lg h-9 px-2 text-xs">
          <option value="standard">Tiêu chuẩn · 2200 px</option><option value="high">Nét cao · 3000 px</option>
        </select></label>
-     <div className="flex flex-wrap gap-2">{FILTERS.map(f=><button key={f.id} onClick={()=>{if(editingId)scanDirtyDrafts.current.add(editingId);setFilterDraft(f.id);if(f.id==='detail'){setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(Math.max(65,scanSharpnessLevelDraft));}setShowResult(true);}} className={`px-3 min-h-9 rounded-lg text-xs border ${filterDraft===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A]'}`}>{f.name}</button>)}</div>
+     <div className="flex flex-wrap gap-2">{FILTERS.map(f=><button key={f.id} onClick={()=>{if(editingId)scanDirtyDrafts.current.add(editingId);setFilterDraft(f.id);if(f.id==='detail'||isScanPrintMode(f.id)){setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(Math.max(65,scanSharpnessLevelDraft));}setShowResult(true);}} className={`px-3 min-h-9 rounded-lg text-xs border ${filterDraft===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A]'}`}>{f.name}</button>)}</div>
+     {isScanPrintMode(filterDraft)&&<p className="text-[11px] text-[#AEBBD0]">Bản in có thể giảm họa tiết nhạt. Với giấy tờ bảo an, ưu tiên Màu gốc hoặc Nét chữ giữ màu; kiểm tra chữ và QR trước khi lưu.</p>}
      <button disabled={working||!validCorners(cornerDraft)||!!(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))} onClick={()=>void applyEdit()} className="min-h-11 w-full rounded-xl bg-[#E2B74B] text-[#071121] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"><Save size={18}/>Làm phẳng & lưu bản scan</button>
    </div>}
    <div className="rounded-2xl bg-[#0D1729] border border-white/10 p-3 space-y-3">
@@ -1239,6 +1267,19 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      {idCardPrintSize&&<IdCardPrintSettings options={idCardLayout} onChange={setIdCardLayout} width={printWidth} height={printHeight}
        marginMm={margin} pages={idPrintPages} error={idPrintError}
        images={chosen.map(p=>({name:p.name,url:p.processed?displayUrls[p.id]:undefined}))}/>}
+     <label className="block text-xs text-[#AEBBD0]">Chất lượng bản in PDF
+       <select aria-label="Chất lượng bản in PDF" disabled={working} value={pdfPrintMode}
+         onChange={e=>setPdfPrintMode(isScanPrintMode(e.target.value)?e.target.value:'saved')}
+         className="block w-full mt-1 bg-[#101E32] border border-white/15 rounded-lg h-10 px-2">
+         <option value="saved">Theo bản scan đã lưu</option><option value="print-color">In rõ – màu</option><option value="print-gray">In rõ – đen trắng</option>
+       </select></label>
+     {isScanPrintMode(pdfPrintMode)&&<div className="rounded-lg border border-white/10 p-2 space-y-2 text-xs">
+       <p className="text-[#AEBBD0]">Dùng ảnh gốc và vùng cắt/xoay đã lưu, thay bộ lọc màu riêng bằng chế độ in; tối đa 3000 px. Không đổi ảnh đã lưu. Có thể giảm họa tiết nhạt.</p>
+       {firstPrintPage&&!working&&<div className="space-y-1"><p className="text-[#E2B74B]">Xem thử trang đầu</p>
+         {printPreview.url?<img src={printPreview.url} alt="Xem thử bản in trang đầu" className="max-h-44 max-w-full mx-auto object-contain rounded bg-white"/>:
+           <p className="text-[11px] text-[#AEBBD0]">{printPreview.error||'Đang tạo bản xem trước…'}</p>}
+       </div>}
+     </div>}
      <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length||!!idPrintError} onClick={()=>void exportSelected('pdf')} className="min-h-11 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
        <button disabled={working||!chosen.length} onClick={()=>void exportSelected('images')} className="min-h-11 rounded-xl bg-[#17253D] border border-white/10 text-white text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileImage size={18}/>Lưu ảnh / ZIP</button></div>
    </div>
