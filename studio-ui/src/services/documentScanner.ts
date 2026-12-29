@@ -4,9 +4,32 @@ import {scanOrientedSize,drawScannerOriented,adjustScanRgb,safeScanOps,safeScanC
  type ScanImageOp,type ScanColorAdjust} from './scannerEdits';
 export type ScanPoint = {x:number;y:number};
 export type ScanCorners = [ScanPoint,ScanPoint,ScanPoint,ScanPoint]; // TL, TR, BR, BL
-export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper'|'shadow'|'clean-paper';
+export type ScanFilter = 'color'|'enhance'|'gray'|'bw'|'paper'|'shadow'|'clean-paper'|'detail';
 /** Local enhancement only. Cannot restore details absent from the camera original. */
 export type ScanSharpness = 'off'|'auto'|'text';
+export type ScanQuality='standard'|'high';
+export const safeScanQuality=(v:unknown):ScanQuality=>v==='high'?'high':'standard';
+/** Bound pixels without creating detail by upsampling. Standard retains legacy caps. */
+export function scanRenderLimits(quality:unknown,previewMaxEdge?:number){
+ if(typeof previewMaxEdge==='number'&&Number.isFinite(previewMaxEdge)&&previewMaxEdge>0){
+  const edge=Math.round(clamp(previewMaxEdge,160,1100));
+  return {sourceEdge:edge,outputEdge:edge,maxPixels:edge*edge,jpegQuality:.94,legacy:true};
+ }
+ return safeScanQuality(quality)==='high'?
+  {sourceEdge:3400,outputEdge:3000,maxPixels:7_200_000,jpegQuality:.97,legacy:false}:
+  {sourceEdge:2400,outputEdge:2200,maxPixels:5_000_000,jpegQuality:.94,legacy:true};
+}
+export function scanOutputSize(rawW:number,rawH:number,limits:ReturnType<typeof scanRenderLimits>){
+ if(!Number.isFinite(rawW)||!Number.isFinite(rawH)||rawW<=0||rawH<=0)throw Error('Kích thước ảnh scan không hợp lệ');
+ if(limits.legacy){
+  const factor=Math.min(1,limits.outputEdge/Math.max(rawW,rawH));
+  return {w:clamp(Math.round(rawW*factor),80,limits.outputEdge),h:clamp(Math.round(rawH*factor),80,limits.outputEdge)};
+ }
+ const factor=Math.min(1,limits.outputEdge/Math.max(rawW,rawH),Math.sqrt(limits.maxPixels/(rawW*rawH)));
+ // Floor rather than round when the area cap binds; tiny valid crops never upscale.
+ return {w:Math.max(1,Math.floor(rawW*factor)),h:Math.max(1,Math.floor(rawH*factor))};
+}
+
 /** Legacy three-level settings map to 0/45/90%; new scans use continuous 0–100. */
 export function scanSharpnessPercent(p:Pick<ScanPage,'sharpness'|'sharpnessLevel'>):number{
  if(typeof p.sharpnessLevel==='number'&&Number.isFinite(p.sharpnessLevel))return Math.round(clamp(p.sharpnessLevel,0,100));
@@ -20,7 +43,7 @@ export type ScanPage = {
   corners:ScanCorners; filter:ScanFilter; order:number; createdAt:number;
   transformOps?:ScanImageOp[]; colorAdjust?:ScanColorAdjust;
   detectionConfidence?:ScanDetection['confidence']; documentType?:ScanDocumentType;
-  sharpness?:ScanSharpness; sharpnessLevel?:number; warpGrid?:ScanWarpGrid; splitParentId?:string; splitRegionCount?:number;
+  sharpness?:ScanSharpness; sharpnessLevel?:number; renderQuality?:ScanQuality; warpGrid?:ScanWarpGrid; splitParentId?:string; splitRegionCount?:number;
   /** New captures only: source is committed first; resuming interrupted auto-processing is safe. */
   autoProcessPending?:boolean;
   /** Revision of the last attempted detector; prevents repeat work for known failures. */
@@ -159,6 +182,7 @@ export function unchangedScanProcessingInputs(current:ScanPage,snapshot:ScanPage
   current.filter===snapshot.filter&&
   (current.sharpness||'off')===(snapshot.sharpness||'off')&&
   scanSharpnessPercent(current)===scanSharpnessPercent(snapshot)&&
+  safeScanQuality(current.renderQuality)===safeScanQuality(snapshot.renderQuality)&&
   current.documentType===snapshot.documentType&&
   current.detectionConfidence===snapshot.detectionConfidence&&
   JSON.stringify(current.corners)===JSON.stringify(snapshot.corners)&&
@@ -1541,6 +1565,13 @@ function luminance(r:number,g:number,b:number){return .2126*r+.7152*g+.0722*b;}
 function modifyFilter(r:number,g:number,b:number,filter:ScanFilter):[number,number,number]{
  if(filter==='color')return [r,g,b];
  const lum=luminance(r,g,b);
+ if(filter==='detail'){
+  // A soft luminance S-curve; preserve color ratios, shadows and highlights.
+  // Unlike binary whitening, this retains pale marks and security patterns.
+  const mid=(lum-128)/128,delta=mid*(1-Math.abs(mid)) * 70;
+  const gain=clamp((lum+delta)/Math.max(1,lum),0,255/Math.max(1,r,g,b));
+  return [r*gain,g*gain,b*gain];
+ }
  if(filter==='gray')return [lum,lum,lum];
  if(filter==='bw'){const v=lum>142?255:0;return [v,v,v];}
  if(filter==='paper'){const v=clamp((lum-105)*2.1+180,0,255);return [v,v,v];}
@@ -1551,7 +1582,7 @@ function modifyFilter(r:number,g:number,b:number,filter:ScanFilter):[number,numb
  * smooth photographic regions are left alone, and output stays within 8-bit.
  * Processing is chunked so mobile WebView controls remain responsive. */
 export async function sharpenScanPixels(pixels:Uint8ClampedArray,w:number,h:number,
- mode:ScanSharpness,signal?:AbortSignal,percent?:number):Promise<Uint8ClampedArray>{
+ mode:ScanSharpness,signal?:AbortSignal,percent?:number,detailMode=false):Promise<Uint8ClampedArray>{
  const level=typeof percent==='number'&&Number.isFinite(percent)?clamp(percent,0,100):undefined;
  if(mode==='off'||level===0||w<3||h<3)return pixels;
  if(pixels.length!==w*h*4)throw Error('Sai kích thước dữ liệu ảnh cần làm nét');
@@ -1559,7 +1590,7 @@ export async function sharpenScanPixels(pixels:Uint8ClampedArray,w:number,h:numb
  for(let k=0;k<w*h;k++){
   const i=k*4;luminances[k]=Math.round(.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2]);
  }
- const gain=level===undefined?(mode==='text'?1.05:.67):level*1.1/100;
+ const gain=(level===undefined?(mode==='text'?1.05:.67):level*1.1/100)*(detailMode?1.65:1);
  const threshold=level===undefined?(mode==='text'?3:5):Math.max(3,7-Math.round(level/25));
  for(let y=1;y<h-1;y++){
   if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
@@ -1569,11 +1600,16 @@ export async function sharpenScanPixels(pixels:Uint8ClampedArray,w:number,h:numb
    const smooth=(luminances[k-w-1]+2*luminances[k-w]+luminances[k-w+1]+
        2*luminances[k-1]+4*luminances[k]+2*luminances[k+1]+
        luminances[k+w-1]+2*luminances[k+w]+luminances[k+w+1])/16;
-   const detail=luminances[k]-smooth;
+   // At high resolution a wider, low-weight radius catches soft text edges.
+   const wide=detailMode&&x>1&&x<w-2&&y>1&&y<h-2?
+    (luminances[k-2]+luminances[k+2]+luminances[k-2*w]+luminances[k+2*w])/4:smooth;
+   const detail=luminances[k]-(detailMode?.72*smooth+.28*wide:smooth);
    if(Math.abs(detail)<threshold)continue; // Ignore paper grain and JPEG noise.
    // Prevent prominent halos on faces, highlights and black QR finder blocks.
    const strength=mode==='auto'?Math.min(1,Math.abs(detail)/17):1;
-   const delta=clamp(detail*gain*strength,-19,19);
+   const cap=detailMode?28:19;
+   let delta=clamp(detail*gain*strength,-cap,cap);
+   if(detailMode)delta=clamp(delta,-Math.min(pixels[i],pixels[i+1],pixels[i+2]),255-Math.max(pixels[i],pixels[i+1],pixels[i+2]));
    for(let c=0;c<3;c++)pixels[i+c]=clamp(pixels[i+c]+delta,0,255);
   }
   if(y%40===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
@@ -1582,17 +1618,16 @@ export async function sharpenScanPixels(pixels:Uint8ClampedArray,w:number,h:numb
 }
 
 export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanFilter,signal?:AbortSignal,
- options?:{operations?:ScanImageOp[];adjustments?:ScanColorAdjust;sharpness?:ScanSharpness;sharpnessLevel?:number;warpGrid?:ScanWarpGrid|null;previewMaxEdge?:number}):Promise<Blob>{
+ options?:{operations?:ScanImageOp[];adjustments?:ScanColorAdjust;sharpness?:ScanSharpness;sharpnessLevel?:number;warpGrid?:ScanWarpGrid|null;previewMaxEdge?:number;renderQuality?:ScanQuality}):Promise<Blob>{
  if(!validCorners(corners))throw Error('Vùng quét không hợp lệ. Hãy chỉnh lại 4 góc.');
- const maxEdge=options?.previewMaxEdge?clamp(options.previewMaxEdge,160,1100):2400;
- const input=await sourcePixels(blob,maxEdge,safeScanOps(options?.operations));const {width:iw,height:ih,data}=input;
+ if(signal?.aborted)throw Error('Đã hủy xử lý ảnh');
+ const limits=scanRenderLimits(options?.renderQuality,options?.previewMaxEdge);
+ const input=await sourcePixels(blob,limits.sourceEdge,safeScanOps(options?.operations));const {width:iw,height:ih,data}=input;
  const pix=(a:ScanPoint,b:ScanPoint)=>Math.hypot((a.x-b.x)*iw,(a.y-b.y)*ih);
  const rawW=Math.max(pix(corners[0],corners[1]),pix(corners[3],corners[2]));
  const rawH=Math.max(pix(corners[0],corners[3]),pix(corners[1],corners[2]));
- const outputCap=options?.previewMaxEdge?clamp(options.previewMaxEdge,160,1100):2200;
- const factor=Math.min(1,outputCap/Math.max(rawW,rawH));
- const w=clamp(Math.round(rawW*factor),80,outputCap),h=clamp(Math.round(rawH*factor),80,outputCap);
- if(w*h>5_000_000)throw Error('Ảnh quá lớn; hãy giảm độ phân giải trước khi quét');
+ const {w,h}=scanOutputSize(rawW,rawH,limits);
+ if(w*h>limits.maxPixels)throw Error('Ảnh quá lớn; hãy giảm độ phân giải trước khi quét');
  const bands=scanWarpBands(corners,options?.warpGrid),axis=options?.warpGrid?.axis||'vertical';
  const out=new Uint8ClampedArray(w*h*4);
  const illumination=filter==='shadow'||filter==='clean-paper';
@@ -1622,11 +1657,11 @@ export async function flattenDocument(blob:Blob,corners:ScanCorners,filter:ScanF
    if(y%32===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
   }
  }
- await sharpenScanPixels(out,w,h,options?.sharpness||'off',signal,options?.sharpnessLevel);
+ await sharpenScanPixels(out,w,h,options?.sharpness||'off',signal,options?.sharpnessLevel,filter==='detail');
  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
  const ctx=canvas.getContext('2d');if(!ctx)throw Error('Không tạo được ảnh tài liệu');
  ctx.putImageData(new ImageData(out,w,h),0,0);
- return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Không thể xuất ảnh quét')),'image/jpeg',.94));
+ return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Không thể xuất ảnh quét')),'image/jpeg',limits.jpegQuality));
 }
 
 export interface PdfExportOptions {paper:ScanPaper;landscape:boolean;marginMm:number;customWidthMm:number;customHeightMm:number;twoPerPage:boolean;idCardPrintSize?:boolean;idCardLayout?:IdCardLayoutOptions;}

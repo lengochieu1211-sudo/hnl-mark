@@ -26,6 +26,7 @@ const altered=[
  ['filter',change('filter','gray')],
  ['sharpen mode',change('sharpness','text')],
  ['sharpen level',change('sharpnessLevel',87)],
+ ['render quality',change('renderQuality','high')],
  ['rotation',change('transformOps',['cw'])],
  ['color',change('colorAdjust',{...edits.DEFAULT_SCAN_COLOR,brightness:40})],
  ['fold warp',change('warpGrid',{axis:'vertical',points:corners.concat(corners)})],

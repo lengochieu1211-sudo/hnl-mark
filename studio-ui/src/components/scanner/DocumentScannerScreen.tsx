@@ -11,11 +11,11 @@ import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measure
 import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
- DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,
+ DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,safeScanQuality,
  initScanWarpGrid,scanWarpOuterCorners,validScanWarp,transformScanWarpGrid,
  addApprovedScanRegions,addScanRegionManually,suggestMultipleDocumentEdges,suggestDocumentEdgesWithinRegion,
  removeScan,restoreScanBatch,updateScanBatch,estimateScanCornersIfUnedited,suggestDocumentEdges,reconcileSavedScanCorners,detectDocumentEdges,validCorners,scannerOrientedPreview,
- type ScanCorners,type ScanFilter,type ScanSharpness,type ScanWarpGrid,type ScanFolder,type ScanPage,type ScanPaper,type PdfExportOptions,type ScanDocumentType,type ScanPoint
+ type ScanCorners,type ScanFilter,type ScanSharpness,type ScanQuality,type ScanWarpGrid,type ScanFolder,type ScanPage,type ScanPaper,type PdfExportOptions,type ScanDocumentType,type ScanPoint
 } from '../../services/documentScanner';
 import {scanQuadAfterOp,normalizeScanOps,safeScanOps,safeScanColor,DEFAULT_SCAN_COLOR,type ScanImageOp,type ScanColorAdjust} from '../../services/scannerEdits';
 
@@ -30,7 +30,7 @@ const AUTO_SCAN_LABELS:Record<ScannerAutoStatus,string>={
 const FILTERS:{id:ScanFilter;name:string}[]=[
  {id:'color',name:'Màu gốc'}, {id:'enhance',name:'Làm rõ'}, {id:'gray',name:'Thang xám'},
  {id:'bw',name:'Đen trắng'}, {id:'paper',name:'Giấy trắng'},
- {id:'shadow',name:'Khử bóng'}, {id:'clean-paper',name:'Nền sáng giữ màu'},
+ {id:'shadow',name:'Khử bóng'}, {id:'clean-paper',name:'Nền sáng giữ màu'}, {id:'detail',name:'Nét chữ giữ màu'},
 ];
 const tidy=(v:string)=>v.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,70)||'Tai_lieu';
 const fileStem=(v:string)=>tidy(v.replace(/\.[^.]+$/,''));
@@ -49,6 +49,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [filterDraft,setFilterDraft]=useState<ScanFilter>('enhance');
  const [scanSharpnessDraft,setScanSharpnessDraft]=useState<ScanSharpness>('auto');
  const [scanSharpnessLevelDraft,setScanSharpnessLevelDraft]=useState(45);
+ const [scanQualityDraft,setScanQualityDraft]=useState<ScanQuality>('high');
  const [scanOpsDraft,setScanOpsDraft]=useState<ScanImageOp[]>([]);
  const [scanColorDraft,setScanColorDraft]=useState<ScanColorAdjust>({...DEFAULT_SCAN_COLOR});
  const [scanDocumentType,setScanDocumentType]=useState<ScanDocumentType>('auto');
@@ -209,7 +210,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('Thiết bị / WebView chưa hỗ trợ camera trực tiếp');
     const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
-     facingMode:{ideal:cameraFacing},width:{ideal:2560},height:{ideal:1920},frameRate:{ideal:30}
+     facingMode:{ideal:cameraFacing},width:{ideal:3200},height:{ideal:2400},frameRate:{ideal:30}
     }});
     if(canceled){stream.getTracks().forEach(track=>track.stop());return;}
     scanStreamRef.current=stream;
@@ -390,7 +391,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   if(!editing||!showResult){setScanLiveResultUrl('');return;}
   const unchanged=!!editing.processed&&
    cornerDraft.every((p,i)=>Math.hypot(p.x-editing.corners[i].x,p.y-editing.corners[i].y)<1e-6)&&
-   filterDraft===editing.filter&&scanSharpnessLevelDraft===scanSharpnessPercent(editing)&&
+   filterDraft===editing.filter&&scanSharpnessLevelDraft===scanSharpnessPercent(editing)&&scanQualityDraft===safeScanQuality(editing.renderQuality)&&
    JSON.stringify(scanOpsDraft)===JSON.stringify(safeScanOps(editing.transformOps))&&
    JSON.stringify(scanColorDraft)===JSON.stringify(safeScanColor(editing.colorAdjust))&&
    JSON.stringify(scanWarpDraft)===JSON.stringify(editing.warpGrid||null);
@@ -399,14 +400,14 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   const timer=window.setTimeout(()=>{
    void flattenDocument(editing.original,cornerDraft,filterDraft,controller.signal,
     {operations:scanOpsDraft,adjustments:scanColorDraft,sharpness:scanSharpnessDraft,
-     sharpnessLevel:scanSharpnessLevelDraft,warpGrid:scanWarpDraft,previewMaxEdge:760})
+     sharpnessLevel:scanSharpnessLevelDraft,warpGrid:scanWarpDraft,previewMaxEdge:760,renderQuality:scanQualityDraft})
     .then(blob=>{if(canceled)return;url=URL.createObjectURL(blob);setScanLiveResultUrl(url);})
     .catch(e=>{if(!canceled&&e instanceof Error&&!e.message.includes('Đã hủy'))
       console.warn('Xem trước scan chưa sẵn sàng:',e);});
   },140);
   return()=>{canceled=true;controller.abort();window.clearTimeout(timer);if(url)URL.revokeObjectURL(url);};
  },[editing?.id,editing?.original,editing?.processed,showResult,cornerDraft,scanWarpDraft,filterDraft,
-   scanSharpnessDraft,scanSharpnessLevelDraft,scanOpsDraft,scanColorDraft]);
+   scanSharpnessDraft,scanSharpnessLevelDraft,scanQualityDraft,scanOpsDraft,scanColorDraft]);
  const visible=useMemo(()=>pages.filter(p=>currentFolder==='*'||p.folderId===currentFolder).sort((a,b)=>a.order-b.order||a.createdAt-b.createdAt),[pages,currentFolder]);
  const chosen=visible.filter(p=>selection.includes(p.id));
  const pdfOptions:PdfExportOptions={paper,landscape,marginMm:margin,customWidthMm:customW,customHeightMm:customH,
@@ -425,7 +426,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    for(const file of list){if(!file.type.startsWith('image/'))continue;
     if(file.size>35*1024*1024)throw Error('Ảnh '+file.name+' vượt giới hạn 35 MB');
     const p:ScanPage={id:newScanId(),folderId:currentFolder==='*'?'':currentFolder,name:fileStem(file.name),original:file,
-     corners:emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,
+     corners:emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,renderQuality:'high',
      autoProcessPending:true,documentType:scanDocumentType,detectionConfidence:'manual',
      createdAt:Date.now(),order:Date.now()+created.length};
     // Every unmodified source is committed before any lossy processing.
@@ -434,7 +435,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    if(!created.length)throw Error('Không có ảnh JPEG/PNG/WebP hợp lệ để quét');
    setPages(prev=>[...prev,...created]);setSelection(created.map(p=>p.id));setEditingId(created[0].id);
    setCornerDraft(created[0].corners.map(p=>({...p})) as ScanCorners);
-   setScanWarpDraft(null);setFilterDraft(created[0].filter);setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(45);
+   setScanWarpDraft(null);setFilterDraft(created[0].filter);setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(45);setScanQualityDraft('high');
    setScanOpsDraft([]);setScanColorDraft({...DEFAULT_SCAN_COLOR});setShowResult(false);
    setNotice(`Đã an toàn lưu ${created.length} ảnh gốc. Đang tự nhận diện, làm phẳng và tăng nét…`);
    // Auto-detect separate pages too; never block the source import / UI.
@@ -467,7 +468,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      return;
     }
     const output=await flattenDocument(candidate.original,finalCorners,candidate.filter,undefined,
-     {sharpness:candidate.sharpness||'auto',sharpnessLevel:scanSharpnessPercent(candidate)});
+     {sharpness:candidate.sharpness||'auto',sharpnessLevel:scanSharpnessPercent(candidate),renderQuality:candidate.renderQuality});
     const safe=await saveAutomaticScanIfUnedited(candidate.id,candidate.corners,output,finalCorners,
      ()=>!scanDirtyDrafts.current.has(candidate.id));
     if(!safe)return;
@@ -526,9 +527,9 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     const frame=scanPendingFrames.current[0];
     try{
      const blob=await new Promise<Blob>((resolve,reject)=>frame.canvas.toBlob(
-      b=>b&&b.size?resolve(b):reject(Error('Không thể tạo JPEG từ camera')),'image/jpeg',.94));
+      b=>b&&b.size?resolve(b):reject(Error('Không thể tạo JPEG từ camera')),'image/jpeg',.97));
      const page:ScanPage={id:frame.id,folderId:frame.folder,name:frame.name,
-      original:blob,corners:frame.live||emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,autoProcessPending:true,
+      original:blob,corners:frame.live||emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,renderQuality:'high',autoProcessPending:true,
       documentType:frame.kind,detectionConfidence:frame.live?'estimated':'manual',
       createdAt:frame.time,order:frame.time};
      await putScan(page);
@@ -544,7 +545,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       toggleScannerAuto(false);scanCameraOpenRef.current=false;setScanCameraOpen(false);setSelection([page.id]);setEditingId(page.id);
       scannerEditingIdRef.current=page.id;
       setCornerDraft(page.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(null);
-      setFilterDraft(page.filter);setScanSharpnessDraft(page.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(page));
+      setFilterDraft(page.filter);setScanSharpnessDraft(page.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(page));setScanQualityDraft(safeScanQuality(page.renderQuality));
       setScanOpsDraft([]);setScanColorDraft({...DEFAULT_SCAN_COLOR});setShowResult(false);
       setNotice('Ảnh gốc đã lưu. Kiểm tra bốn góc rồi làm phẳng khi cần.');
      }
@@ -639,7 +640,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    setSelection(ids);
    const first=scanSessionSavedPages.current.find(p=>p.id===ids[0])||pages.find(p=>p.id===ids[0]);
    if(first){setEditingId(first.id);setCornerDraft(first.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(null);
-    setFilterDraft(first.filter);setScanSharpnessDraft(first.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(first));
+    setFilterDraft(first.filter);setScanSharpnessDraft(first.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(first));setScanQualityDraft(safeScanQuality(first.renderQuality));
     setScanOpsDraft(safeScanOps(first.transformOps));setScanColorDraft(safeScanColor(first.colorAdjust));setShowResult(false);}
    setNotice(`Đã lưu ${ids.length} trang gốc. Kiểm tra bốn góc và xuất PDF khi cần.`);
   }
@@ -678,7 +679,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     setNotice('Đang tự nhận diện lại mép giấy bằng thuật toán mới…');
    }).catch(error=>console.warn('Giữ ảnh gốc khi nhận diện lại thất bại:',error));
   }
-  setScanDocumentType(page.documentType||'auto');setEditingId(page.id);setCornerDraft(page.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(page.warpGrid&&validScanWarp(page.corners,page.warpGrid)?{axis:page.warpGrid.axis,points:page.warpGrid.points.map(p=>({...p}))}:null);setFilterDraft(page.filter);setScanSharpnessDraft(page.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(page));setScanOpsDraft(safeScanOps(page.transformOps));setScanColorDraft(safeScanColor(page.colorAdjust));setShowResult(false);setProblem('');};
+  setScanDocumentType(page.documentType||'auto');setEditingId(page.id);setCornerDraft(page.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(page.warpGrid&&validScanWarp(page.corners,page.warpGrid)?{axis:page.warpGrid.axis,points:page.warpGrid.points.map(p=>({...p}))}:null);setFilterDraft(page.filter);setScanSharpnessDraft(page.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(page));setScanQualityDraft(safeScanQuality(page.renderQuality));setScanOpsDraft(safeScanOps(page.transformOps));setScanColorDraft(safeScanColor(page.colorAdjust));setShowResult(false);setProblem('');};
  const transformScan=(op:ScanImageOp)=>{
   if(working||dragPointerId.current!==null)return;
   if(editingId)scanDirtyDrafts.current.add(editingId);
@@ -742,8 +743,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  useEffect(()=>{dragPoint.current=null;dragPointerId.current=null;setDragFocus(null);setLensViewport(null);},[editingId,showResult]);
  const applyEdit=async()=>{if(!editing)return;if(!validCorners(cornerDraft)||(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))){setProblem('Các điểm giấy đang giao nhau hoặc quá sát nhau. Hãy kéo lại.');return;}
   await task('Đang làm phẳng và lọc ảnh…',async()=>{const controller=new AbortController();abortProcessing.current=controller;
-   try{const blob=await flattenDocument(editing.original,cornerDraft,filterDraft,controller.signal,{operations:scanOpsDraft,adjustments:scanColorDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,warpGrid:scanWarpDraft});
-    const next:ScanPage={...editing,processed:blob,corners:cornerDraft,filter:filterDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,autoProcessPending:false,warpGrid:scanWarpDraft||undefined,transformOps:[...scanOpsDraft],colorAdjust:{...scanColorDraft},detectionConfidence:'estimated'};await putScan(next);
+   try{const blob=await flattenDocument(editing.original,cornerDraft,filterDraft,controller.signal,{operations:scanOpsDraft,adjustments:scanColorDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,warpGrid:scanWarpDraft,renderQuality:scanQualityDraft});
+    const next:ScanPage={...editing,processed:blob,corners:cornerDraft,filter:filterDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,renderQuality:scanQualityDraft,autoProcessPending:false,warpGrid:scanWarpDraft||undefined,transformOps:[...scanOpsDraft],colorAdjust:{...scanColorDraft},detectionConfidence:'estimated'};await putScan(next);
     setPages(prev=>prev.map(p=>p.id===next.id?next:p));setShowResult(true);setNotice('Đã làm phẳng ảnh và lưu bản scan; ảnh gốc giữ nguyên.');
    }finally{abortProcessing.current=null;}
   });
@@ -761,7 +762,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    throw Error('Tài liệu chưa nhận diện đủ mép. Hãy chỉnh lại bốn góc và lưu bản scan trước khi xuất.');
   const processed=await flattenDocument(latest.original,latest.corners,latest.filter,abortProcessing.current?.signal,
    {operations:latest.transformOps,adjustments:latest.colorAdjust,sharpness:latest.sharpness||'off',
-    sharpnessLevel:scanSharpnessPercent(latest),warpGrid:latest.warpGrid});
+    sharpnessLevel:scanSharpnessPercent(latest),warpGrid:latest.warpGrid,renderQuality:latest.renderQuality});
   // Atomic compare-and-save: filter, sharpening, color, operations, warp and
   // source identity are checked alongside corners before persisting JPEG bytes.
   const next=await saveProcessedScanIfCurrent(p.id,latest,processed);
@@ -774,7 +775,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    unchangedScanProcessingInputs(item,latest)?next:item));
   return next.processed!;
  };
- const editingHasUnsavedCorners=!!editing&&(cornerDraft.some((p,i)=>Math.abs(p.x-editing.corners[i].x)>1e-6||Math.abs(p.y-editing.corners[i].y)>1e-6)||filterDraft!==editing.filter||scanSharpnessDraft!==(editing.sharpness||'off')||scanSharpnessLevelDraft!==scanSharpnessPercent(editing)||JSON.stringify(scanOpsDraft)!==JSON.stringify(safeScanOps(editing.transformOps))||JSON.stringify(scanColorDraft)!==JSON.stringify(safeScanColor(editing.colorAdjust))||JSON.stringify(scanWarpDraft)!==JSON.stringify(editing.warpGrid||null));
+ const editingHasUnsavedCorners=!!editing&&(cornerDraft.some((p,i)=>Math.abs(p.x-editing.corners[i].x)>1e-6||Math.abs(p.y-editing.corners[i].y)>1e-6)||filterDraft!==editing.filter||scanSharpnessDraft!==(editing.sharpness||'off')||scanSharpnessLevelDraft!==scanSharpnessPercent(editing)||scanQualityDraft!==safeScanQuality(editing.renderQuality)||JSON.stringify(scanOpsDraft)!==JSON.stringify(safeScanOps(editing.transformOps))||JSON.stringify(scanColorDraft)!==JSON.stringify(safeScanColor(editing.colorAdjust))||JSON.stringify(scanWarpDraft)!==JSON.stringify(editing.warpGrid||null));
  const splitCurrentPage=async()=>{
   if(!editing)return;
   if(editingHasUnsavedCorners||safeScanOps(editing.transformOps).length||editing.warpGrid){
@@ -810,7 +811,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    setEditingId(saved[0].id);
    setCornerDraft(saved[0].corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(null);
    setFilterDraft(saved[0].filter);setScanSharpnessDraft(saved[0].sharpness||'off');
-   setScanSharpnessLevelDraft(scanSharpnessPercent(saved[0]));setScanOpsDraft([]);
+   setScanSharpnessLevelDraft(scanSharpnessPercent(saved[0]));setScanQualityDraft(safeScanQuality(saved[0].renderQuality));setScanOpsDraft([]);
    setScanColorDraft(safeScanColor(saved[0].colorAdjust));setShowResult(false);
    setScanSplitPreview(null);setScanSplitSelected([]);
    setNotice(`Đã tạo ${saved.length} vùng được duyệt, giữ nguyên cả trang nguồn và JPEG gốc. Kiểm tra góc trước khi xuất.`);
@@ -822,7 +823,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    const added=await addScanRegionManually(editing,pages.map(p=>p.name));
    setPages(prev=>[...prev,added]);setSelection(prev=>[...new Set([...prev,added.id])]);
    setEditingId(added.id);setCornerDraft(added.corners.map(p=>({...p})) as ScanCorners);setScanWarpDraft(null);
-   setFilterDraft(added.filter);setScanSharpnessDraft(added.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(added));
+   setFilterDraft(added.filter);setScanSharpnessDraft(added.sharpness||'off');setScanSharpnessLevelDraft(scanSharpnessPercent(added));setScanQualityDraft(safeScanQuality(added.renderQuality));
    setScanOpsDraft(safeScanOps(added.transformOps));setScanColorDraft(safeScanColor(added.colorAdjust));
    setShowResult(false);setNotice('Đã thêm một vùng từ ảnh gốc. Kéo bốn góc để chọn tài liệu tiếp theo.');
   });
@@ -915,6 +916,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     filter:FILTERS.some(x=>x.id===page.filter)?page.filter:'color',corners,
     warpGrid:page.warpGrid&&validScanWarp(corners,page.warpGrid)?page.warpGrid:undefined,
     sharpness:page.sharpness==='text'||page.sharpness==='auto'?page.sharpness:'off',
+    renderQuality:safeScanQuality(page.renderQuality),
     sharpnessLevel:typeof page.sharpnessLevel==='number'?Math.max(0,Math.min(100,page.sharpnessLevel)):undefined,
     autoProcessPending:false,
     documentType:page.documentType==='id-card'||page.documentType==='paper'?page.documentType:'auto',
@@ -1214,7 +1216,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
        <div className="flex justify-between text-[10px] text-[#94A3B8]"><span>0 · Nét gốc</span><span>45 · Tự động</span><span>100 · Rõ chữ</span></div>
        <details className="group/help text-[11px] text-[#94A3B8]"><summary className="list-none [&::-webkit-details-marker]:hidden flex min-h-8 items-center gap-1.5 cursor-pointer text-[#E2B74B]"><ChevronRight size={16} strokeWidth={2.25} aria-hidden="true" className="shrink-0 transition-transform duration-200 group-open/help:rotate-90"/>Hướng dẫn chỉnh màu</summary><p className="mt-1">Ảnh xem trước dùng cùng thiết lập với bản xuất. JPEG gốc không đổi; chữ đã mất nét không thể khôi phục hoàn toàn.</p></details>
      </div>
-     <div className="flex flex-wrap gap-2">{FILTERS.map(f=><button key={f.id} onClick={()=>{if(editingId)scanDirtyDrafts.current.add(editingId);setFilterDraft(f.id);setShowResult(true);}} className={`px-3 min-h-9 rounded-lg text-xs border ${filterDraft===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A]'}`}>{f.name}</button>)}</div>
+     <label className="flex items-center justify-between gap-2 text-xs">Chất lượng ảnh
+       <select aria-label="Chất lượng ảnh scan" value={scanQualityDraft} disabled={working}
+         onChange={e=>{if(editingId)scanDirtyDrafts.current.add(editingId);setScanQualityDraft(safeScanQuality(e.target.value));setShowResult(true);}}
+         className="min-w-0 bg-[#101E32] border border-white/15 rounded-lg h-9 px-2 text-xs">
+         <option value="standard">Tiêu chuẩn · 2200 px</option><option value="high">Nét cao · 3000 px</option>
+       </select></label>
+     <div className="flex flex-wrap gap-2">{FILTERS.map(f=><button key={f.id} onClick={()=>{if(editingId)scanDirtyDrafts.current.add(editingId);setFilterDraft(f.id);if(f.id==='detail'){setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(Math.max(65,scanSharpnessLevelDraft));}setShowResult(true);}} className={`px-3 min-h-9 rounded-lg text-xs border ${filterDraft===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A]'}`}>{f.name}</button>)}</div>
      <button disabled={working||!validCorners(cornerDraft)||!!(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))} onClick={()=>void applyEdit()} className="min-h-11 w-full rounded-xl bg-[#E2B74B] text-[#071121] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"><Save size={18}/>Làm phẳng & lưu bản scan</button>
    </div>}
    <div className="rounded-2xl bg-[#0D1729] border border-white/10 p-3 space-y-3">
