@@ -25,3 +25,29 @@ with patch("emulator_guard.adb",return_value=SimpleNamespace(returncode=0,stdout
     require_focus(package)
     adb.assert_called_once_with("shell","dumpsys","window")
 print("PASS emulator guard: full API35 dump, reject ambiguous/ANR/IME-only focus, distinct non-empty files")
+
+from emulator_guard import enabled_button_center, tap_enabled_button
+def n(label, enabled="true", clickable="true", pkg=package, bounds="[10,20][110,120]", by="content-desc"):
+    return f'<node package="{pkg}" {by}="{label}" enabled="{enabled}" clickable="{clickable}" bounds="{bounds}" />'
+def xml(*nodes):
+    return "<hierarchy>"+"".join(nodes)+"</hierarchy>"
+assert enabled_button_center(xml(n("Chụp ảnh")),package,"Chụp ảnh") == (60,70)
+assert enabled_button_center(xml(n("Chụp ảnh",by="text")),package,"Chụp ảnh") == (60,70)
+assert enabled_button_center(xml(n("Chụp ảnh",enabled="false")),package,"Chụp ảnh") is None
+assert enabled_button_center(xml(n("Chụp ảnh",clickable="false")),package,"Chụp ảnh") is None
+assert enabled_button_center(xml(n("Chụp ảnh",pkg="other")),package,"Chụp ảnh") is None
+assert enabled_button_center(xml(n("Chụp ảnh"),n("Chụp ảnh")),package,"Chụp ảnh") is None
+assert enabled_button_center(xml(n("Chụp ảnh",bounds="[1,1][1,1]")),package,"Chụp ảnh") is None
+assert enabled_button_center("<bad XML",package,"Chụp ảnh") is None
+# Prove a disabled first read triggers wait, not another blind tap.
+focus=SimpleNamespace(returncode=0,stdout="mCurrentFocus=Window{abc u0 "+package+"/MainActivity}")
+ok=SimpleNamespace(returncode=0,stdout="")
+disabled=SimpleNamespace(returncode=0,stdout=xml(n("Chụp ảnh",enabled="false")))
+ready=SimpleNamespace(returncode=0,stdout=xml(n("Chụp ảnh")))
+with patch("emulator_guard.adb",side_effect=[focus,ok,ok,disabled,focus,ok,ok,ready,focus,ok]) as mocked, patch("emulator_guard.time.sleep"):
+    tap_enabled_button(package,"Chụp ảnh")
+    calls=[c.args for c in mocked.call_args_list if c.args[:3]==("shell","input","tap")]
+    assert calls==[("shell","input","tap","60","70")]
+screen=(Path(__file__).resolve().parents[1]/"studio-ui/src/components/camera/CameraApkScreen.tsx").read_text()
+assert "(mode==='photo'&&!cameraReady)" in screen
+print("PASS emulator guard: enabled exact app button, no blind second shutter; photo ready gate")

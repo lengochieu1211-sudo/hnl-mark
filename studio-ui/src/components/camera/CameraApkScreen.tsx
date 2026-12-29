@@ -1233,7 +1233,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Center: Commercial Shutter / Record Button */}
           <button
             type="button"
-            disabled={isRecordingStarting || isFinalizing || isPhotoCapturing}
+            disabled={isRecordingStarting || isFinalizing || isPhotoCapturing || (mode==='photo'&&!cameraReady)}
              onClick={()=>{handleShutterPress().catch(e=>triggerTransientToast('Lỗi chụp/quay: '+String(e)));}}
             aria-label={
               mode === 'photo'

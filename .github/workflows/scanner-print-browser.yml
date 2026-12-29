@@ -1,0 +1,49 @@
+name: HNLMark real browser scanner PDF (DEV)
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'studio-ui/**'
+      - 'tests/manual_scanner_print_browser.py'
+      - '.github/workflows/scanner-print-browser.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scanner-print-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated browser test dependencies
+        run: |
+          npm ci --prefix studio-ui
+          python3 -m pip install pillow==11.1.0 playwright==1.55.0 reportlab==4.4.3 pymupdf==1.26.4
+          sudo apt-get update -qq
+          sudo apt-get install -y libzbar0
+          # Chromium is only for this disposable synthetic test, not shipped in HNL.
+          python3 -m playwright install --with-deps chromium
+      - name: Real Canvas/JPEG/PDF and independent QR decode
+        run: |
+          mkdir -p scanner-print-evidence
+          (cd studio-ui && npm run dev -- --port 4173 --host 127.0.0.1) > scanner-print-evidence/vite.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          set -o pipefail
+          python3 -u tests/manual_scanner_print_browser.py scanner-print-evidence | tee scanner-print-evidence/RESULT.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HNLMark-SYNTHETIC-PRINT-BROWSER-EVIDENCE
+          path: scanner-print-evidence/
+          retention-days: 30
