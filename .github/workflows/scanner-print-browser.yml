@@ -23,12 +23,16 @@ jobs:
           python-version: '3.12'
       - name: Install isolated browser test dependencies
         run: |
-          npm ci --prefix studio-ui
+          npm install --prefix studio-ui --no-audit --no-fund
           python3 -m pip install pillow==11.1.0 playwright==1.55.0 reportlab==4.4.3 pymupdf==1.26.4
           sudo apt-get update -qq
           sudo apt-get install -y libzbar0
           # Chromium is only for this disposable synthetic test, not shipped in HNL.
-          python3 -m playwright install --with-deps chromium
+          if command -v google-chrome >/dev/null; then
+            echo "HNL_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            python3 -m playwright install --with-deps chromium
+          fi
       - name: Real Canvas/JPEG/PDF and independent QR decode
         run: |
           mkdir -p scanner-print-evidence
