@@ -1,4 +1,5 @@
 import {isScanPrintMode,type ScanPrintMode,readPrintProfile,type ScanPrintProfile} from '../../services/scannerEdits';
+import {AccordionSection} from '../common/AccordionSection';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import JSZip from 'jszip';
@@ -75,7 +76,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [batchApplyColor,setBatchApplyColor]=useState(false);
  const [batchColor,setBatchColor]=useState<ScanColorAdjust>({...DEFAULT_SCAN_COLOR});
  const [batchRunning,setBatchRunning]=useState(false),[batchStatus,setBatchStatus]=useState('');
- const batchPanelRef=useRef<HTMLDetailsElement>(null);
+ const batchPanelRef=useRef<HTMLDivElement>(null);
+ const [batchOpen,setBatchOpen]=useState(false);
  const [batchProgress,setBatchProgress]=useState<{done:number;total:number}|null>(null);
  const [paper,setPaper]=useState<ScanPaper>('A4'),[landscape,setLandscape]=useState(false);
  const [pdfPrintMode,setPdfPrintMode]=useState<'saved'|ScanPrintMode>('saved');
@@ -1194,10 +1196,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
        <button disabled={working||!folderName.trim()} onClick={()=>void addFolder()} className="min-h-10 px-3 bg-[#E2B74B] text-[#071121] rounded-lg text-xs font-semibold disabled:opacity-50">Tạo</button></div>
      {folders.some(f=>f.id===currentFolder)&&<div className="flex items-center gap-2"><button disabled={working} onClick={()=>void renameFolder()} className="min-h-11 text-xs text-[#E2B74B] disabled:opacity-40">Đổi tên thư mục</button><button disabled={working} onClick={()=>void deleteFolder()} className="min-h-11 ml-auto text-xs text-red-300 disabled:opacity-40">Xóa thư mục (giữ ảnh)</button></div>}
    </div>
-   {visible.length>0&&<details ref={batchPanelRef} className="group/batch rounded-2xl border border-white/10 bg-[#0D1729] p-3 hnl-scan-batch">
-    <summary className="hnl-scan-section-heading list-none [&::-webkit-details-marker]:hidden cursor-pointer flex items-center justify-between gap-2 min-h-11 text-sm font-semibold">
-     <span className="flex items-center gap-2"><ScanLine size={17} className="text-[#E2B74B]"/>Xử lý ảnh hàng loạt</span><span className="flex items-center gap-2 shrink-0"><span className="text-xs font-normal text-[#94A3B8]">{batchTargets.length} ảnh</span><ChevronDown size={18} aria-hidden="true" className="text-[#E2B74B] group-open/batch:rotate-180 transition-transform"/></span>
-    </summary>
+   {visible.length>0&&<div ref={batchPanelRef} data-hnl-scan-batch="true" className="rounded-2xl border border-white/10 bg-[#0D1729] px-3 hnl-scan-batch">
+    <AccordionSection title="Xử lý ảnh hàng loạt" icon={<ScanLine size={17} className="text-[#E2B74B]"/>} trailing={batchTargets.length+' ảnh'} borderless isOpen={batchOpen} onToggle={()=>setBatchOpen(v=>!v)}>
     <fieldset disabled={working} className="min-w-0 space-y-3 pt-2">
      <label className="flex flex-col gap-1 text-xs">Phạm vi xử lý
       <select aria-label="Phạm vi xử lý ảnh" value={batchScope} onChange={e=>{setBatchScope(e.target.value as ScanBatchScope);setBatchStatus('');}} className="hnl-scan-field w-full">
@@ -1219,9 +1219,9 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       <label className="flex flex-col gap-1 text-xs">Độ phân giải
        <select aria-label="Chất lượng ảnh hàng loạt" value={batchQuality} onChange={e=>setBatchQuality(safeScanQuality(e.target.value))} className="hnl-scan-field w-full"><option value="standard">Tiêu chuẩn · 2200 px</option><option value="high">Nét cao · 3000 px</option></select>
       </label></div>
-      <label className="hnl-scan-range"><span>Tăng độ nét</span><output>{batchSharpness}%</output><input aria-label="Tăng độ nét hàng loạt" type="range" min="0" max="100" step="5" value={batchSharpness} onChange={e=>setBatchSharpness(Number(e.target.value))} /></label>
+      <label className="hnl-scan-range"><span>Tăng độ nét</span><span aria-hidden="true" className="text-[#E2B74B] tabular-nums">{batchSharpness}%</span><input aria-label="Tăng độ nét hàng loạt" type="range" min="0" max="100" step="5" value={batchSharpness} onChange={e=>setBatchSharpness(Number(e.target.value))} /></label>
       <label className="hnl-scan-toggle"><input type="checkbox" checked={batchApplyColor} onChange={e=>setBatchApplyColor(e.target.checked)} className="accent-[#E2B74B]"/><span>Áp dụng cả chỉnh màu</span></label>
-      {batchApplyColor&&([['brightness','Độ sáng'],['contrast','Tương phản'],['saturation','Độ bão hòa']] as const).map(([key,label])=><label key={key} className="hnl-scan-range"><span>{label}</span><output>{batchColor[key]}%</output><input aria-label={label+' hàng loạt'} type="range" min="0" max="200" step="5" value={batchColor[key]} onChange={e=>setBatchColor(old=>safeScanColor({...old,[key]:Number(e.target.value)}))} /></label>)}
+      {batchApplyColor&&([['brightness','Độ sáng'],['contrast','Tương phản'],['saturation','Độ bão hòa']] as const).map(([key,label])=><label key={key} className="hnl-scan-range"><span>{label}</span><span aria-hidden="true" className="text-[#E2B74B] tabular-nums">{batchColor[key]}%</span><input aria-label={label+' hàng loạt'} type="range" min="0" max="200" step="5" value={batchColor[key]} onChange={e=>setBatchColor(old=>safeScanColor({...old,[key]:Number(e.target.value)}))} /></label>)}
       {!batchApplyColor&&<p className="text-[11px] text-[#94A3B8]">Giữ màu đã chỉnh riêng từng ảnh.</p>}
       {isScanPrintMode(batchFilter)&&<p className="text-[11px] text-[#AEBBD0]">Kiểm tra chữ, mã QR và họa tiết bảo an sau khi áp dụng bộ lọc in rõ.</p>}
       <button type="button" disabled={working||!batchTargets.length} onClick={()=>void applyScanBatch('quality')} className="hnl-scan-action hnl-scan-primary w-full"><Save size={16}/>Áp dụng chất lượng {batchTargets.length} ảnh</button>
@@ -1230,10 +1230,11 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     <p className="mt-2 text-[11px] text-[#94A3B8]">{batchTargets.length===0?'Chọn ảnh trong danh sách bên dưới hoặc đổi phạm vi.':'Giữ ảnh gốc, góc cắt và thư mục. Bỏ qua ảnh chưa rõ chiều chữ.'}</p>
     {batchProgress&&<progress aria-label="Tiến độ xử lý ảnh" className="hnl-scan-progress" value={batchProgress.done} max={batchProgress.total}/> }
     {batchStatus&&<p role="status" aria-live="polite" className="mt-2 rounded-lg border border-[#E2B74B]/25 bg-[#E2B74B]/5 p-2 text-xs text-[#E2B74B] break-words">{batchStatus}</p>}
-   </details>}
+    </AccordionSection>
+   </div>}
    <div className="rounded-2xl border border-white/10 bg-[#0D1729] p-3 space-y-3">
      <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-sm"><span className="block">{scopeName} · {visible.length} trang</span><span className="text-xs font-normal text-[#94A3B8]">{chosen.length} đã chọn</span></h2>
-       <div className="flex flex-wrap justify-end gap-1"><button type="button" disabled={working||!visible.length} onClick={()=>{if(batchPanelRef.current){batchPanelRef.current.open=true;batchPanelRef.current.scrollIntoView({block:'start',behavior:'smooth'});}}} className="min-h-11 px-2 rounded-lg bg-[#17253D] text-xs disabled:opacity-40" aria-label="Mở xử lý ảnh hàng loạt">Xử lý</button><button className="min-h-11 px-2 rounded-lg text-xs text-[#E2B74B]" disabled={working||!visible.length} onClick={()=>setSelection(chosen.length===visible.length?[]:visible.map(p=>p.id))}>{chosen.length===visible.length&&visible.length?'Bỏ chọn':'Chọn tất cả'}</button></div></div>
+       <div className="flex flex-wrap justify-end gap-1"><button type="button" disabled={working||!visible.length} onClick={()=>{if(batchPanelRef.current){setBatchOpen(true);batchPanelRef.current.scrollIntoView({block:'start',behavior:'smooth'});}}} className="min-h-11 px-2 rounded-lg bg-[#17253D] text-xs disabled:opacity-40" aria-label="Mở xử lý ảnh hàng loạt">Xử lý</button><button className="min-h-11 px-2 rounded-lg text-xs text-[#E2B74B]" disabled={working||!visible.length} onClick={()=>setSelection(chosen.length===visible.length?[]:visible.map(p=>p.id))}>{chosen.length===visible.length&&visible.length?'Bỏ chọn':'Chọn tất cả'}</button></div></div>
      {!visible.length&&<p className="text-xs text-[#94A3B8] py-6 text-center">Chưa có tài liệu. Chụp hoặc chọn ảnh từ máy để bắt đầu.</p>}
      <div className="grid grid-cols-1 min-[361px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
        {visible.map((page,i)=><div key={page.id} draggable={!working} onDragStart={()=>setDraggingId(page.id)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void dropPage(page.id);}} onDragEnd={()=>setDraggingId(null)}

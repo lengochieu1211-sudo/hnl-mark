@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Quét tài liệu / CCCD').click()
     page.get_by_role('button',name='Batch A',exact=True).click()
     page.get_by_text('Xử lý ảnh hàng loạt',exact=True).click()
-    panel=page.locator('details').filter(has=page.get_by_text('Xử lý ảnh hàng loạt',exact=True))
+    panel=page.locator('[data-hnl-scan-batch="true"]')
     scope=panel.get_by_label('Phạm vi xử lý ảnh')
     # Real responsive UI: no hidden fields, scope counts and minimum touch height.
     assert panel.get_by_role('button',name='Tự xoay 0 ảnh theo chữ').is_disabled()
@@ -61,10 +61,13 @@ with sync_playwright() as pw:
         assert panel.get_by_label('Áp dụng cả chỉnh màu',exact=False).is_visible()
         page.screenshot(path=str(OUT/f'batch-layout-{width}.png'))
     page.set_viewport_size({'width':390,'height':844})
-    panel.locator('summary').click()
+    panel.get_by_role('button',name='Xử lý ảnh hàng loạt',exact=False).click()
     assert not scope.is_visible()
     page.get_by_role('button',name='Mở xử lý ảnh hàng loạt').click()
     assert scope.is_visible()
+    header=panel.get_by_role('button',name='Xử lý ảnh hàng loạt',exact=False)
+    assert header.get_attribute('aria-expanded')=='true'
+    assert header.bounding_box()['height']>=48
     print('PASS batch layout 320/393/844/1280, touch targets, jump and collapse',flush=True)
     # Current scope: one page, only one JPEG/setting changes, drawing settings remain.
     page.get_by_alt_text('side',exact=True).click()
@@ -103,7 +106,7 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept())
     panel.get_by_role('button',name='Tự xoay 3 ảnh theo chữ').click()
     panel.get_by_role('status').filter(has_text='2 đúng chiều').wait_for(timeout=120000)
-    assert '1 chưa rõ chiều chữ' in panel.get_by_role('status').inner_text()
+    assert '1 chưa rõ chiều chữ' in panel.get_by_role('status').filter(has_text='2 đúng chiều').inner_text()
     assert records()==rotated
     print('PASS all in folder: upright/blank unchanged, outside unchanged',flush=True)
     # All in folder: quality applies settings but not crop or stored source.
