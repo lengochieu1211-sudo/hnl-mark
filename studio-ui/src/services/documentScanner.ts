@@ -47,6 +47,8 @@ export type ScanPage = {
   sharpness?:ScanSharpness; sharpnessLevel?:number; renderQuality?:ScanQuality; warpGrid?:ScanWarpGrid; splitParentId?:string; splitRegionCount?:number;
   /** New captures only: source is committed first; resuming interrupted auto-processing is safe. */
   autoProcessPending?:boolean;
+  /** Snapshot of the automatic text orientation preference for new single-page captures. */
+  autoTextRotate?:boolean;
   /** Revision of the last attempted detector; prevents repeat work for known failures. */
   scanDetectorRevision?:number;
 };
@@ -154,9 +156,11 @@ export async function queueFailedScanDetectorUpgrade(id:string):Promise<ScanPage
  * asynchronous result cannot silently replace manual edits or remove source. */
 export async function saveAutomaticScanIfUnedited(
  id:string,expected:ScanCorners,processed:Blob|null,nextCorners:ScanCorners,
- shouldApply:()=>boolean=()=>true
+ shouldApply:()=>boolean=()=>true,rotationOps:ScanImageOp[]=[]
 ):Promise<ScanPage|null>{
- if(!validCorners(nextCorners)||processed&&processed.type!=='image/jpeg')return null;
+ if(!validCorners(nextCorners)||processed&&processed.type!=='image/jpeg'||
+  rotationOps.some(op=>op!=='cw'&&op!=='ccw')||(rotationOps.length>0&&!processed))return null;
+ const rotations=safeScanOps(rotationOps);
  const db=await database();return new Promise<ScanPage|null>((resolve,reject)=>{
   const tx=db.transaction('pages','readwrite'),store=tx.objectStore('pages');let saved:ScanPage|null=null;
   tx.oncomplete=()=>{db.close();resolve(saved);};
@@ -168,6 +172,7 @@ export async function saveAutomaticScanIfUnedited(
     safeScanOps(current.transformOps).length||!shouldApply()||
     current.corners.some((p,i)=>Math.hypot(p.x-expected[i].x,p.y-expected[i].y)>1e-6))return;
    const next:ScanPage={...current,corners:nextCorners,processed:processed||undefined,
+    ...(rotations.length?{transformOps:rotations}:{}),
     autoProcessPending:false,scanDetectorRevision:SCAN_DETECTOR_REVISION,detectionConfidence:processed?'estimated':'manual'};
    store.put(next);saved=next;
   };

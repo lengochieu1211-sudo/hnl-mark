@@ -5,6 +5,8 @@ on:
     paths:
       - 'studio-ui/**'
       - 'tests/manual_scanner_print_browser.py'
+      - 'tests/manual_scanner_text_orientation_browser.py'
+      - 'tests/scanner_orientation_fixtures.py'
       - '.github/workflows/scanner-print-browser.yml'
   workflow_dispatch:
 permissions:
@@ -45,6 +47,7 @@ jobs:
           done
           set -o pipefail
           python3 -u tests/manual_scanner_print_browser.py scanner-print-evidence | tee scanner-print-evidence/RESULT.txt
+          python3 -u tests/manual_scanner_text_orientation_browser.py scanner-print-evidence | tee scanner-print-evidence/ORIENTATION-RESULT.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

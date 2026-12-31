@@ -6,6 +6,7 @@ import {ArrowDown,ArrowLeft,ArrowUp,Camera,Download,FileImage,FileText,Folder,Fo
 import {saveToDevice} from '../../services/deviceBridge';
 import {IdCardPrintSettings} from './IdCardPrintSettings';
 import {ScanPrintControls} from './ScanPrintControls';
+import {detectScannerTextOrientation,textRotationOps} from '../../services/scannerTextOrientation';
 import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdCardPagePlan} from '../../services/scannerPrintLayout';
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
 import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measureScannerAutoFrame,pauseScannerAuto,scannerAutoFinalFrameMatches,
@@ -56,6 +57,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [scanOpsDraft,setScanOpsDraft]=useState<ScanImageOp[]>([]);
  const [scanColorDraft,setScanColorDraft]=useState<ScanColorAdjust>({...DEFAULT_SCAN_COLOR});
  const [scanDocumentType,setScanDocumentType]=useState<ScanDocumentType>('auto');
+ const [scanTextAuto,setScanTextAuto]=useState(()=>{try{return localStorage.getItem('hnlmark.scan.auto-text-orientation')!=='off'}catch{return true}});
+ const scanTextAutoRef=useRef(scanTextAuto);scanTextAutoRef.current=scanTextAuto;
+ const scanOrientationAbort=useRef<AbortController|null>(null);
+ const scanMounted=useRef(true);
+ const scanOrientationDraftRef=useRef({corners:cornerDraft,ops:scanOpsDraft,warp:scanWarpDraft});
+ scanOrientationDraftRef.current={corners:cornerDraft,ops:scanOpsDraft,warp:scanWarpDraft};
+ const setTextAuto=(value:boolean)=>{scanTextAutoRef.current=value;setScanTextAuto(value);if(!value)scanOrientationAbort.current?.abort();try{localStorage.setItem('hnlmark.scan.auto-text-orientation',value?'on':'off')}catch{/* session preference remains */}};
  const [dragFocus,setDragFocus]=useState<ScanPoint|null>(null);
  const [lensViewport,setLensViewport]=useState<{left:number;top:number}|null>(null);
  const [working,setWorking]=useState(false),[notice,setNotice]=useState(''),[problem,setProblem]=useState('');
@@ -350,7 +358,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    document.removeEventListener('visibilitychange',onVisibility);window.clearTimeout(timeout);};
  },[scanCameraOpen,scanCameraReady,cameraFacing,scanDocumentType]);
 
- useEffect(()=>{let alive=true;Promise.all([listScans(),listScanFolders()]).then(([p,f])=>{if(alive){setPages(p);setFolders(f);p.filter(page=>page.autoProcessPending&&!page.processed).forEach(page=>queueScanEdgeEstimate(page,'one',-1));}}).catch(e=>{if(alive)setProblem('Không mở được thư viện quét: '+String(e));});return()=>{alive=false;abortProcessing.current?.abort();};},[]);
+ useEffect(()=>{let alive=true;scanMounted.current=true;Promise.all([listScans(),listScanFolders()]).then(([p,f])=>{if(alive){setPages(p);setFolders(f);p.filter(page=>page.autoProcessPending&&!page.processed).forEach(page=>queueScanEdgeEstimate(page,'one',-1));}}).catch(e=>{if(alive)setProblem('Không mở được thư viện quét: '+String(e));});return()=>{alive=false;scanMounted.current=false;scanOrientationAbort.current?.abort();abortProcessing.current?.abort();};},[]);
  const displayUrls=useMemo(()=>Object.fromEntries(pages.map(p=>[p.id,URL.createObjectURL(p.processed||p.original)])),[pages]);
  useEffect(()=>()=>Object.values(displayUrls).forEach(url=>URL.revokeObjectURL(url)),[displayUrls]);
  const editing=pages.find(p=>p.id===editingId);
@@ -450,7 +458,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
     if(file.size>35*1024*1024)throw Error('Ảnh '+file.name+' vượt giới hạn 35 MB');
     const p:ScanPage={id:newScanId(),folderId:currentFolder==='*'?'':currentFolder,name:fileStem(file.name),original:file,
      corners:emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,renderQuality:'high',
-     autoProcessPending:true,documentType:scanDocumentType,detectionConfidence:'manual',
+     autoProcessPending:true,autoTextRotate:scanTextAutoRef.current,documentType:scanDocumentType,detectionConfidence:'manual',
      createdAt:Date.now(),order:Date.now()+created.length};
     // Every unmodified source is committed before any lossy processing.
     await putScan(p);created.push(p);
@@ -473,36 +481,54 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    await new Promise<void>(resolve=>window.setTimeout(resolve,120));
    // Heavy 2MP perspective / sharpening must never interfere with continuous shutter.
    const allowHeavy=async()=>{
-    while(scanCameraOpenRef.current){await new Promise<void>(resolve=>window.setTimeout(resolve,300));}
+    while(scanMounted.current&&scanCameraOpenRef.current){await new Promise<void>(resolve=>window.setTimeout(resolve,300));}
    };
    const complete=async(candidate:ScanPage)=>{
-    if(scanDirtyDrafts.current.has(candidate.id)||!candidate.autoProcessPending)return;
+    if(!scanMounted.current||scanDirtyDrafts.current.has(candidate.id)||!candidate.autoProcessPending)return;
     await allowHeavy();
-    if(scanDirtyDrafts.current.has(candidate.id))return;
+    if(!scanMounted.current||scanDirtyDrafts.current.has(candidate.id))return;
     // Saved JPEG is authoritative even when a live camera quadrilateral looked
     // confident. Never auto-crop from stale video geometry or a weak detector.
     const detection=await suggestDocumentEdges(candidate.original,candidate.documentType);
     const finalCorners=detection.corners,confidence=detection.confidence;
     if(confidence!=='estimated'){
      const safe=await saveAutomaticScanIfUnedited(candidate.id,candidate.corners,null,candidate.corners,
-      ()=>!scanDirtyDrafts.current.has(candidate.id));
+      ()=>scanMounted.current&&!scanDirtyDrafts.current.has(candidate.id));
      if(safe){setPages(prev=>prev.map(p=>p.id===safe.id?safe:p));
       setNotice('Một số ảnh chưa nhận diện đủ mép. Ảnh gốc đã giữ nguyên, hãy chỉnh góc khi cần.');}
      return;
     }
-    const output=await flattenDocument(candidate.original,finalCorners,candidate.filter,undefined,
-     {sharpness:candidate.sharpness||'auto',sharpnessLevel:scanSharpnessPercent(candidate),renderQuality:candidate.renderQuality});
-    const safe=await saveAutomaticScanIfUnedited(candidate.id,candidate.corners,output,finalCorners,
-     ()=>!scanDirtyDrafts.current.has(candidate.id));
+    let uprightCorners=finalCorners,rotations:ScanImageOp[]=[];
+    if(candidate.autoTextRotate===true&&scanTextAutoRef.current&&splitMode==='one'&&!scanDirtyDrafts.current.has(candidate.id)){
+     const controller=new AbortController();scanOrientationAbort.current=controller;
+     try{
+      const preview=await flattenDocument(candidate.original,finalCorners,'color',controller.signal,
+       {sharpness:'off',previewMaxEdge:1100});
+      if(scanMounted.current&&!scanDirtyDrafts.current.has(candidate.id)){
+       setNotice('Đang nhận diện chiều chữ trên tài liệu…');
+       const direction=await detectScannerTextOrientation(preview,controller.signal);
+       if(direction.reliable){rotations=textRotationOps(direction.turn);uprightCorners=rotations.reduce((q,op)=>scanQuadAfterOp(q,op),finalCorners);}
+      }
+     }catch{/* OCR failure never prevents the existing scan pipeline. */}
+     finally{if(scanOrientationAbort.current===controller)scanOrientationAbort.current=null;}
+    }
+    await allowHeavy();
+    if(!scanMounted.current||scanDirtyDrafts.current.has(candidate.id))return;
+    const output=await flattenDocument(candidate.original,uprightCorners,candidate.filter,undefined,
+     {operations:rotations,sharpness:candidate.sharpness||'auto',sharpnessLevel:scanSharpnessPercent(candidate),renderQuality:candidate.renderQuality});
+    const safe=await saveAutomaticScanIfUnedited(candidate.id,candidate.corners,output,uprightCorners,
+     ()=>scanMounted.current&&!scanDirtyDrafts.current.has(candidate.id),rotations);
     if(!safe)return;
     setPages(prev=>prev.map(p=>p.id===safe.id&&!p.processed&&
      p.corners.every((c,i)=>Math.hypot(c.x-candidate.corners[i].x,c.y-candidate.corners[i].y)<1e-6)?safe:p));
     if(scannerEditingIdRef.current===safe.id&&!scanDirtyDrafts.current.has(safe.id)){
      setCornerDraft(old=>old.every((c,i)=>Math.hypot(c.x-candidate.corners[i].x,c.y-candidate.corners[i].y)<1e-6)
       ?safe.corners.map(c=>({...c})) as ScanCorners:old);
+     setScanOpsDraft(safeScanOps(safe.transformOps));
      setShowResult(true);
     }
-    setNotice('Đã tự làm phẳng và tăng nét bản scan. Ảnh gốc vẫn giữ nguyên; có thể chỉnh lại khi cần.');
+    setNotice(rotations.length?'Đã tự xoay theo chữ, làm phẳng và tăng nét. Ảnh gốc vẫn giữ nguyên.':
+     'Đã tự làm phẳng và tăng nét bản scan. Ảnh gốc vẫn giữ nguyên; có thể chỉnh lại khi cần.');
    };
    // MULTIPLE is an explicit REQUEST TO REVIEW, never permission to create
    // persistent child scans from uncertain segmentation in the background.
@@ -552,7 +578,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      const blob=await new Promise<Blob>((resolve,reject)=>frame.canvas.toBlob(
       b=>b&&b.size?resolve(b):reject(Error('Không thể tạo JPEG từ camera')),'image/jpeg',.97));
      const page:ScanPage={id:frame.id,folderId:frame.folder,name:frame.name,
-      original:blob,corners:frame.live||emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,renderQuality:'high',autoProcessPending:true,
+      original:blob,corners:frame.live||emptyCorners(),filter:'enhance',sharpness:'auto',sharpnessLevel:45,renderQuality:'high',autoProcessPending:true,autoTextRotate:scanTextAutoRef.current&&frame.split==='one',
       documentType:frame.kind,detectionConfidence:frame.live?'estimated':'manual',
       createdAt:frame.time,order:frame.time};
      await putScan(page);
@@ -644,6 +670,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  scanAutoCaptureNow.current=request=>{void captureScanFrame(request);};
  const startScanCamera=()=>{
   if(working||scanPendingFrames.current.length)return;
+  scanOrientationAbort.current?.abort();
   scanAutoStateRef.current=freshScannerAutoState();toggleScannerAuto(false);
   scanCaptureSessionSerial.current++;scanCaptureCounter.current=0;scanSessionSavedPages.current=[];scanFinishRequestedRef.current=false;
   scanSessionIdsRef.current=[];setScanSessionIds([]);setScanPendingCount(0);setScanQueueError('');
@@ -711,6 +738,31 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    setScanWarpDraft(next);setCornerDraft(scanWarpOuterCorners(next));
   }else setCornerDraft(old=>scanQuadAfterOp(old,op));
   setScanOpsDraft(old=>normalizeScanOps([...old,op]));setShowResult(false);
+ };
+ const autoRotateTextDraft=async()=>{
+  if(!editing||working||dragPointerId.current!==null||!validCorners(cornerDraft)||scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))return;
+  const id=editing.id,snapshot=scanOrientationDraftRef.current;
+  await task('Đang nhận diện chiều chữ…',async()=>{
+   const controller=new AbortController();abortProcessing.current=controller;
+   try{
+    const cropped=await flattenDocument(editing.original,snapshot.corners,'color',controller.signal,
+     {operations:snapshot.ops,warpGrid:snapshot.warp,sharpness:'off',previewMaxEdge:1100});
+    const result=await detectScannerTextOrientation(cropped,controller.signal);
+    const latest=scanOrientationDraftRef.current;
+    if(controller.signal.aborted||scannerEditingIdRef.current!==id||latest.corners!==snapshot.corners||latest.ops!==snapshot.ops||latest.warp!==snapshot.warp)return;
+    if(!result.reliable){setNotice(result.reason==='busy'?'Đang nhận diện trang khác, hãy thử lại.':
+     'Chưa xác định chắc chiều chữ. Giữ nguyên ảnh; có thể xoay thủ công.');return;}
+    if(result.turn===0){setNotice('Chiều chữ đã đúng.');return;}
+    const ops=textRotationOps(result.turn);
+    scanDirtyDrafts.current.add(id);
+    if(snapshot.warp){
+     const next=ops.reduce((grid,op)=>transformScanWarpGrid(grid,op),snapshot.warp);
+     setScanWarpDraft(next);setCornerDraft(scanWarpOuterCorners(next));
+    }else setCornerDraft(ops.reduce((quad,op)=>scanQuadAfterOp(quad,op),snapshot.corners));
+    setScanOpsDraft(normalizeScanOps([...snapshot.ops,...ops]));setShowResult(false);
+    setNotice('Đã xoay theo chữ '+result.turn+'°. Bấm “Làm phẳng & lưu bản scan” để lưu bản chỉnh.');
+   }finally{if(abortProcessing.current===controller)abortProcessing.current=null;}
+  });
  };
  const updateScanColor=(key:keyof ScanColorAdjust,value:number)=>{
   if(editingId)scanDirtyDrafts.current.add(editingId);
@@ -1063,6 +1115,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      <button disabled={working} onClick={startScanCamera} className="min-h-11 flex items-center justify-center gap-2 bg-[#E2B74B] text-[#071121] font-semibold rounded-xl disabled:opacity-50"><Camera size={18}/>Chụp quét</button>
      <button disabled={working} onClick={()=>importInput.current?.click()} className="min-h-11 flex items-center justify-center gap-2 bg-[#17253D] text-white rounded-xl disabled:opacity-50"><ImagePlus size={18}/>Chọn nhiều ảnh</button>
    </div>
+   <label className="flex items-center gap-2 min-h-9 text-xs"><input type="checkbox" aria-label="Tự xoay theo chữ" checked={scanTextAuto}
+    onChange={e=>setTextAuto(e.target.checked)} className="accent-[#E2B74B]"/>Tự xoay theo chữ khi quét</label>
    <div className="rounded-2xl border border-white/10 bg-[#0D1729] p-3 space-y-2">
      <div className="flex gap-2 items-center"><FolderPlus size={17} className="text-[#E2B74B]"/><h2 className="font-semibold text-sm">Thư mục scan</h2></div>
      <div className="flex gap-2 overflow-x-auto pb-1 hnl-scroll">
@@ -1226,6 +1280,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      <details data-hnl-scan-rotate-section="true" className="group rounded-xl border border-white/10 bg-[#101E32] p-2">
        <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-3 min-h-10 cursor-pointer select-none text-xs font-semibold">Xoay / lật ảnh <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B2A43]"><ChevronDown size={20} strokeWidth={2.25} aria-hidden="true" className="text-[#E2B74B] transition-transform duration-200 group-open:rotate-180"/></span></summary>
        <div className="space-y-2 mt-1">
+       <button type="button" disabled={working||!!(editing.autoProcessPending&&!scanDirtyDrafts.current.has(editing.id))}
+        onClick={()=>void autoRotateTextDraft()} className="min-h-11 w-full rounded-lg bg-[#E2B74B] text-[#071121] font-semibold text-xs flex gap-2 items-center justify-center disabled:opacity-40"><RotateCw size={16}/>Tự xoay theo chữ</button>
        <div className="grid grid-cols-4 gap-2">
         <button type="button" disabled={working} onClick={()=>transformScan('ccw')} className="min-h-10 rounded-lg bg-[#17253D] text-[11px] flex gap-1 items-center justify-center disabled:opacity-40"><RotateCcw size={15}/>Trái 90°</button>
         <button type="button" disabled={working} onClick={()=>transformScan('cw')} className="min-h-10 rounded-lg bg-[#17253D] text-[11px] flex gap-1 items-center justify-center disabled:opacity-40"><RotateCw size={15}/>Phải 90°</button>
