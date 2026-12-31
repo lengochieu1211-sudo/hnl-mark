@@ -1,0 +1,7 @@
+# TEST98 — audit ZIP/lưu dữ liệu và gián đoạn
+- Vấn đề: lớp khôi phục ZIP ảnh/video và scan ở TEST97 chỉ kiểm tra dung lượng sau khi giải nén, không xác minh CRC độc lập. ZIP hỏng, kích thước giả, tệp lạ hoặc trùng có thể làm treo app hay nhập dữ liệu không hợp lệ.
+- Kiểm tra thư mục trung tâm ZIP32 trước JSZip, giới hạn tổng/entry/manifest, từ chối tên lạ/trùng và ZIP đa ổ/ZIP64 không hỗ trợ. Giải nén từng entry theo luồng giới hạn byte và CRC; kiểm danh mục metadata trước commit. Không thay đổi dữ liệu đã lưu khi hỏng, khôi phục atomic như cũ; JPEG xử lý giữ nguyên bytes/MIME. Hỗ trợ STORE và DEFLATE thông thường; giữ hạn mức ZIP gốc 512 MB, scan 250 MB.
+- Khóa đồng bộ chống thao tác xuất/khôi phục hoặc scan trùng trong một khung React; chặn chuyển tab/back trong khi tác vụ lưu/khôi phục; phần PDF/ZIP scan kiểm hủy ngay trước save, không báo đã hủy nếu đã bắt đầu ghi file. Progress ZIP rõ hơn.
+- 7 test dữ liệu ZIP mới đã PASS: STORE/DEFLATE, ZIP nén bung quá hạn, CRC sai, kích thước giả, đường dẫn trùng, entry lạ, MIME/bytes scan; TYPECHECK và hồi quy 42/37/21/54/35 PASS.
+- Browser test UI: restore ảnh và scan từ archive tổng hợp, hash gốc/processed giữ nguyên, CRC lỗi không thêm DB, nhấn sao lưu hai lần cùng frame chỉ ra 1 ZIP. CI đầy đủ phải qua trước bàn giao.
+- DEV TEST98 isolated .trial2598, PROD không đổi. Máy Redmi vật lý và ZIP lớn hợp lệ sát hạn mức vẫn cần nghiệm thu.

@@ -4,6 +4,7 @@ import {DisclosureSummary} from '../common/DisclosureHeader';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import JSZip from 'jszip';
+import {inspectHnlZip,readCheckedZipEntry,HNL_MANIFEST_LIMIT} from '../../services/zipSafety';
 import {ArrowDown,ArrowLeft,ArrowUp,Camera,Download,FileImage,FileText,Folder,FolderPlus,ImagePlus,Loader2,Move,RotateCcw,RotateCw,FlipHorizontal,FlipVertical,Save,ScanLine,Trash2,Upload,X} from 'lucide-react';
 import {saveToDevice} from '../../services/deviceBridge';
 import {IdCardPrintSettings} from './IdCardPrintSettings';
@@ -70,6 +71,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [dragFocus,setDragFocus]=useState<ScanPoint|null>(null);
  const [lensViewport,setLensViewport]=useState<{left:number;top:number}|null>(null);
  const [working,setWorking]=useState(false),[notice,setNotice]=useState(''),[problem,setProblem]=useState('');
+ const workingRef=useRef(false);
+ useEffect(()=>()=>{(window as any).__hnlStudioScanTask=false;},[]);
  const [batchScope,setBatchScope]=useState<ScanBatchScope>('selected');
  const [batchFilter,setBatchFilter]=useState<ScanFilter>('enhance');
  const [batchSharpness,setBatchSharpness]=useState(45);
@@ -464,7 +467,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  }catch(e){idPrintError=e instanceof Error?e.message:String(e);}}
 
  const scopeName=currentFolder==='*'?'Toàn bộ':currentFolder===''?'Chưa phân loại':folders.find(f=>f.id===currentFolder)?.name||'Thư mục';
- const task=async(label:string,run:()=>Promise<void>)=>{if(working)return;setWorking(true);setProblem('');setNotice(label);try{await run();}catch(e){setProblem(e instanceof Error?e.message:String(e));setNotice('');}finally{setWorking(false);}};
+ const task=async(label:string,run:()=>Promise<void>)=>{if(workingRef.current)return;workingRef.current=true;(window as any).__hnlStudioScanTask=true;setWorking(true);setProblem('');setNotice(label);try{await run();}catch(e){setProblem(e instanceof Error?e.message:String(e));setNotice('');}finally{workingRef.current=false;(window as any).__hnlStudioScanTask=false;setWorking(false);}};
  const importFiles=async(files:FileList|null)=>{if(!files?.length)return;const list=Array.from(files).slice(0,30);
   await task('Đang lưu ảnh gốc…',async()=>{
    const created:ScanPage[]=[];
@@ -848,6 +851,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const applyEdit=async()=>{if(!editing)return;if(!validCorners(cornerDraft)||(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))){setProblem('Các điểm giấy đang giao nhau hoặc quá sát nhau. Hãy kéo lại.');return;}
   await task('Đang làm phẳng và lọc ảnh…',async()=>{const controller=new AbortController();abortProcessing.current=controller;
    try{const blob=await flattenDocument(editing.original,cornerDraft,filterDraft,controller.signal,{operations:scanOpsDraft,adjustments:scanColorDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,warpGrid:scanWarpDraft,renderQuality:scanQualityDraft});
+    if(controller.signal.aborted)throw Error('Đã hủy xử lý ảnh');
     const next:ScanPage={...editing,processed:blob,corners:cornerDraft,filter:filterDraft,sharpness:scanSharpnessDraft,sharpnessLevel:scanSharpnessLevelDraft,renderQuality:scanQualityDraft,autoProcessPending:false,warpGrid:scanWarpDraft||undefined,transformOps:[...scanOpsDraft],colorAdjust:{...scanColorDraft},detectionConfidence:'estimated'};await putScan(next);
     setPages(prev=>prev.map(p=>p.id===next.id?next:p));setShowResult(true);setNotice('Đã làm phẳng ảnh và lưu bản scan; ảnh gốc giữ nguyên.');
    }finally{abortProcessing.current=null;}
@@ -1009,14 +1013,15 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    if(chosen.length>30)throw Error('Hãy chọn tối đa 30 ảnh mỗi lần xuất để tránh hết RAM trên điện thoại');
    const controller=new AbortController();abortProcessing.current=controller;
    try{const imgs:Blob[]=[];
-    for(let i=0;i<chosen.length;i++){setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(kind==='pdf'&&isScanPrintMode(pdfPrintMode)?
+    for(let i=0;i<chosen.length;i++){if(controller.signal.aborted)throw Error('Đã hủy xử lý ảnh');setNotice(`Đang chuẩn bị trang ${i+1}/${chosen.length}…`);imgs.push(kind==='pdf'&&isScanPrintMode(pdfPrintMode)?
       await getPrintCopy(chosen[i],pdfPrintMode,controller.signal,printProfile):await getProcessed(chosen[i]));}
     if(controller.signal.aborted)throw Error('Đã hủy xử lý ảnh');
+    const commitOutput=async(result:Blob,name:string)=>{if(controller.signal.aborted)throw Error('Đã hủy xuất tệp; chưa lưu vào máy.');abortProcessing.current=null;setNotice('Đang lưu tệp vào máy…');await saveToDevice(result,name);};
     if(kind==='pdf'){
-     const result=await createScannerPdf(imgs,pdfOptions);await saveToDevice(result,`HNLMark_Scan_${Date.now()}.pdf`);
-    }else if(imgs.length===1){await saveToDevice(imgs[0],`HNLMark_Scan_${tidy(chosen[0].name)}.jpg`);}else{
+     const result=await createScannerPdf(imgs,pdfOptions);await commitOutput(result,`HNLMark_Scan_${Date.now()}.pdf`);
+    }else if(imgs.length===1){await commitOutput(imgs[0],`HNLMark_Scan_${tidy(chosen[0].name)}.jpg`);}else{
      const zip=new JSZip();imgs.forEach((img,i)=>zip.file(`${String(i+1).padStart(2,'0')}_${tidy(chosen[i].name)}.jpg`,img));
-     const result=await zip.generateAsync({type:'blob',compression:'STORE'});await saveToDevice(result,`HNLMark_Scan_${Date.now()}.zip`);
+     const result=await zip.generateAsync({type:'blob',compression:'STORE'},m=>setNotice('Đang tạo ZIP ảnh… '+Math.floor(m.percent)+'%'));await commitOutput(result,`HNLMark_Scan_${Date.now()}.zip`);
     }
     setNotice(kind==='pdf'?'Đã gửi PDF tới bộ nhớ máy.':'Đã lưu ảnh quét vào máy.');
    }finally{abortProcessing.current=null;}
@@ -1044,43 +1049,45 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    if(!targets.length||targets.length>MAX_SCAN_BACKUP_PAGES)throw Error('Mỗi ZIP sao lưu cần từ 1 đến 80 trang. Hãy chọn từng nhóm trang rồi dùng Sao lưu trang chọn.');
    let total=0;
    for(const p of targets){
-    if(!p.original.size||p.original.size>MAX_SCAN_ORIGINAL_BYTES)throw Error('Ảnh gốc rỗng hoặc vượt 35 MB: '+p.name+'. Hãy lưu riêng ảnh gốc trước khi tiếp tục.');
+    if(!p.original.size||p.original.size>MAX_SCAN_ORIGINAL_BYTES||p.processed&&!p.processed.size)throw Error('Ảnh gốc rỗng hoặc vượt 35 MB: '+p.name+'. Hãy lưu riêng ảnh gốc trước khi tiếp tục.');
     total+=p.original.size+(p.processed?.size||0);
     if(total>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt 250 MB. Hãy chọn ít trang hơn.');
    }
    const zip=new JSZip(),data={format:'hnlmark-scan-backup-v1',folders,pages:targets.map(({original,processed,...rest})=>({...rest,originalPath:`original/${rest.id}.bin`,processedPath:processed?`processed/${rest.id}.jpg`:null,originalType:original.type}))};
-   zip.file('manifest.json',JSON.stringify(data));for(const p of targets){zip.file(`original/${p.id}.bin`,p.original);if(p.processed)zip.file(`processed/${p.id}.jpg`,p.processed);}
-   const archive=await zip.generateAsync({type:'blob',compression:'STORE'});
+   const metadata=JSON.stringify(data);if(new Blob([metadata]).size>HNL_MANIFEST_LIMIT||folders.length>1000)throw Error('Thông tin sao lưu quá lớn. Hãy giảm số thư mục/trang.');
+   zip.file('manifest.json',metadata);for(const p of targets){zip.file(`original/${p.id}.bin`,p.original);if(p.processed)zip.file(`processed/${p.id}.jpg`,p.processed);}
+   const archive=await zip.generateAsync({type:'blob',compression:'STORE'},m=>setNotice('Đang tạo ZIP sao lưu scan… '+Math.floor(m.percent)+'%'));
    if(archive.size>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt 250 MB sau đóng gói. Hãy chọn ít trang hơn.');
    await saveToDevice(archive,`HNLMark_Scan_Backup_${Date.now()}.zip`);setNotice(`Đã lưu ZIP sao lưu ${targets.length}/${pages.length} trang, gồm ảnh gốc và bản scan.`);
  });
  const restoreScans=async(file:File)=>await task('Đang kiểm tra bản sao lưu…',async()=>{
   if(file.size>MAX_SCAN_BACKUP_BYTES)throw Error('ZIP vượt giới hạn khôi phục 250 MB');
-  const zip=await JSZip.loadAsync(file);const manifestFile=zip.file('manifest.json');if(!manifestFile)throw Error('Không có manifest.json của HNL Mark Scan');
-  const parsed=JSON.parse(await manifestFile.async('string')) as {
+  const dir=await inspectHnlZip(file,{maxBytes:MAX_SCAN_BACKUP_BYTES,maxEntries:MAX_SCAN_BACKUP_PAGES*2+3,entryLimit:name=>name==='manifest.json'?HNL_MANIFEST_LIMIT:name==='original/'||name==='processed/'?0:/^original\/[\w-]+\.bin$/.test(name)?MAX_SCAN_ORIGINAL_BYTES:/^processed\/[\w-]+\.jpg$/.test(name)?MAX_SCAN_BACKUP_BYTES:-1});
+  const zip=await JSZip.loadAsync(file);
+  const parsed=JSON.parse(await (await readCheckedZipEntry(zip,dir,'manifest.json','application/json',HNL_MANIFEST_LIMIT)).text()) as {
     format:string;folders:ScanFolder[];pages:Array<Omit<ScanPage,'original'|'processed'>&{originalPath:string;processedPath:string|null;originalType:string}>;
   };
-  if(parsed.format!=='hnlmark-scan-backup-v1'||!Array.isArray(parsed.pages)||!Array.isArray(parsed.folders)||parsed.pages.length>MAX_SCAN_BACKUP_PAGES)throw Error('Bản sao lưu scan không hợp lệ');
+  if(parsed.format!=='hnlmark-scan-backup-v1'||!Array.isArray(parsed.pages)||!Array.isArray(parsed.folders)||parsed.pages.length>MAX_SCAN_BACKUP_PAGES||parsed.folders.length>1000)throw Error('Bản sao lưu scan không hợp lệ');
   const folderMap=new Map<string,string>(),newFolders:ScanFolder[]=[];
-  for(const folder of parsed.folders){const id=newScanId();folderMap.set(folder.id,id);newFolders.push({id,name:String(folder.name).slice(0,70),createdAt:Date.now()});}
+  for(const folder of parsed.folders){if(!folder||typeof folder.id!=='string'||folderMap.has(folder.id))throw Error('ID thư mục trong ZIP thiếu hoặc trùng');const id=newScanId();folderMap.set(folder.id,id);newFolders.push({id,name:String(folder.name).slice(0,70),createdAt:Date.now()});}
   const restoredPageIds=new Map<string,string>();
   for(const page of parsed.pages){
-   if(typeof page.id!=='string'||restoredPageIds.has(page.id))throw Error('ID trang scan trong ZIP thiếu hoặc trùng lặp');
+   if(!page||typeof page.id!=='string'||restoredPageIds.has(page.id))throw Error('ID trang scan trong ZIP thiếu hoặc trùng lặp');
    restoredPageIds.set(page.id,newScanId());
   }
-  const newPages:ScanPage[]=[];let restoredBytes=0;
+  const newPages:ScanPage[]=[];let restoredBytes=0;const usedPaths=new Set<string>();
   for(const page of parsed.pages){
    if(!/^original\/[\w-]+\.bin$/.test(page.originalPath)||page.processedPath&&!/^processed\/[\w-]+\.jpg$/.test(page.processedPath))throw Error('Đường dẫn ZIP không hợp lệ');
-   const src=zip.file(page.originalPath);if(!src)throw Error('Thiếu ảnh gốc trong ZIP');
-   const raw=await src.async('blob');if(raw.size>MAX_SCAN_ORIGINAL_BYTES)throw Error('Một ảnh vượt giới hạn 35 MB');
+   if(usedPaths.has(page.originalPath))throw Error('Ảnh gốc trùng đường dẫn trong ZIP');usedPaths.add(page.originalPath);
+   const raw=await readCheckedZipEntry(zip,dir,page.originalPath,'application/octet-stream',MAX_SCAN_ORIGINAL_BYTES);if(raw.size>MAX_SCAN_ORIGINAL_BYTES)throw Error('Một ảnh vượt giới hạn 35 MB');
    restoredBytes+=raw.size;if(restoredBytes>MAX_SCAN_BACKUP_BYTES)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
    const original=new Blob([raw],{type:page.originalType?.startsWith('image/')?page.originalType:'image/jpeg'});
-   let processed:Blob|undefined;const p=page.processedPath&&zip.file(page.processedPath);
-   if(page.processedPath&&!p)throw Error('Thiếu ảnh đã quét trong ZIP');
-   if(p){
+   let processed:Blob|undefined;
+   if(page.processedPath){
+    if(usedPaths.has(page.processedPath))throw Error('Bản scan trùng đường dẫn trong ZIP');usedPaths.add(page.processedPath);
     // JSZip blobs do not preserve a JPEG MIME type. Keep the exact compressed
     // bytes and tag them so PDF export can embed without a second JPEG encode.
-    const jpegData=await p.async('blob');processed=new Blob([jpegData],{type:'image/jpeg'});
+    processed=await readCheckedZipEntry(zip,dir,page.processedPath,'image/jpeg',MAX_SCAN_BACKUP_BYTES-restoredBytes);
     restoredBytes+=processed.size;
    }
    if(restoredBytes>MAX_SCAN_BACKUP_BYTES)throw Error('Tổng dung lượng giải nén vượt giới hạn 250 MB');
@@ -1106,7 +1113,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  });
  return <section className="mx-auto max-w-6xl px-3 sm:px-5 py-4 pb-8 space-y-4" data-hnl-document-scanner="true">
    <header className="flex items-center gap-2 justify-between">
-     <div className="flex items-center gap-2 min-w-0"><button onClick={onBack} className="min-w-10 min-h-10 rounded-lg bg-[#17253D] grid place-items-center" aria-label="Quay lại Thư viện"><ArrowLeft size={19}/></button>
+     <div className="flex items-center gap-2 min-w-0"><button disabled={working} onClick={()=>{if(!workingRef.current)onBack();}} className="min-w-10 min-h-10 rounded-lg bg-[#17253D] grid place-items-center disabled:opacity-40" aria-label="Quay lại Thư viện"><ArrowLeft size={19}/></button>
        <div className="min-w-0"><h1 className="font-bold text-base leading-6 flex items-center gap-2"><ScanLine size={20} className="text-[#E2B74B]"/>Quét tài liệu</h1><p className="text-xs text-[#94A3B8]">Offline · Giữ ảnh gốc</p></div></div>
      <span className="shrink-0 text-xs text-[#E2B74B]">{pages.length} trang</span>
    </header>

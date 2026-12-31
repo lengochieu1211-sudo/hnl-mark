@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -90,6 +90,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [videoPlaybackError,setVideoPlaybackError] = useState('');
 
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const restoreLock=useRef(false);
+  useEffect(()=>()=>{(window as any).__hnlStudioRestoring=false;},[]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -165,14 +167,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     onTriggerExportSheet(items);
   };
   const handleRestoreFile = async(file:File|undefined)=>{
-    if(!file||restoring)return;
-    setRestoring(true);setStatusNotice('Đang đọc ZIP, ảnh/video hiện có không bị xóa…');
+    if(!file||restoreLock.current)return;
+    restoreLock.current=true;(window as any).__hnlStudioRestoring=true;setRestoring(true);setStatusNotice('Đang đọc ZIP, ảnh/video hiện có không bị xóa…');
     try{
       await onRestoreBackupFile(file);
       setStatusNotice('Đã khôi phục ZIP vào thư viện, giữ nguyên dữ liệu cũ.');
     }catch(error){
       setStatusNotice('Không thể khôi phục ZIP: '+String(error));
-    }finally{setRestoring(false);}
+    }finally{restoreLock.current=false;(window as any).__hnlStudioRestoring=false;setRestoring(false);}
   };
 
   const formatDuration = (sec?: number) => {

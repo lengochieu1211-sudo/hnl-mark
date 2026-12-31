@@ -16,15 +16,15 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
  const [advanced,setAdvanced]=useState(false);
  const picker=useRef<HTMLInputElement>(null);
  const exportAbort=useRef<AbortController|null>(null);
- useEffect(()=>()=>exportAbort.current?.abort(),[]);
- useEffect(()=>{(window as any).__hnlStudioExporting=busy;return()=>{(window as any).__hnlStudioExporting=false};},[busy]);
+ const busyRef=useRef(false);
+ useEffect(()=>()=>{exportAbort.current?.abort();(window as any).__hnlStudioExporting=false;},[]);
  if(!isOpen)return null;
- const close=()=>{if(!busy){setMessage('');setError(false);setAdvanced(false);onClose();}};
+ const close=()=>{if(!busyRef.current){setMessage('');setError(false);setAdvanced(false);onClose();}};
  const run=async(task:()=>Promise<void>,success:string)=>{
- if(busy)return;setBusy(true);setError(false);setMessage('Đang xử lý tệp thật…');
- try{await task();setMessage(success);}catch(e){setError(true);setMessage(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+ if(busyRef.current)return;busyRef.current=true;(window as any).__hnlStudioExporting=true;setBusy(true);setError(false);setMessage('Đang xử lý tệp thật…');
+ try{await task();setMessage(success);}catch(e){setError(true);setMessage(e instanceof Error?e.message:String(e));}finally{busyRef.current=false;(window as any).__hnlStudioExporting=false;setBusy(false);}
  };
- const getBlob=async(item:MediaItem)=>item.rawBlob||await(await fetch(item.url)).blob();
+ const getBlob=async(item:MediaItem)=>{if(item.rawBlob?.size)return item.rawBlob;const response=await fetch(item.url);if(!response.ok)throw Error('Không đọc được tệp gốc.');const blob=await response.blob();if(!blob.size)throw Error('Tệp gốc rỗng.');return blob;};
  const saveSelected=()=>run(async()=>{
  if(targetItems.length!==1)throw Error('Lưu từng ảnh/video; dùng Xuất nhiều để tạo ZIP.');
  const it=targetItems[0],blob=await getBlob(it);
@@ -71,7 +71,8 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
    if(sharing)await shareFromDevice(blob,filename);
    else await saveToDevice(blob,filename);
  },sharing?'Đã mở trình chia sẻ tệp có dấu (xác nhận trong ứng dụng nhận).':'Đã lưu tệp có dấu vào máy.');
- const backup=()=>run(async()=>{const zip=await createProjectZip(targetItems);
+ const backup=()=>run(async()=>{const zip=await createProjectZip(targetItems,pct=>setMessage('Đang tạo ZIP sao lưu… '+Math.floor(pct)+'%'));
+ setMessage('Đang lưu ZIP vào máy…');
  await saveToDevice(zip,`HNLMark_Backup_${Date.now()}.zip`);
  },'Đã tạo ZIP bao gồm ảnh/video GỐC và dữ liệu chỉnh sửa.');
  return <div className="fixed inset-0 z-[410] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm" onClick={close}>

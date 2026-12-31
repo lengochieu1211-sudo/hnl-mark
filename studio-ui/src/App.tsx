@@ -194,7 +194,7 @@ export default function App() {
   const pickerRef=useRef(importPickedFiles);
   pickerRef.current=importPickedFiles;
   useEffect(()=>{setupAndroidBridge(files=>pickerRef.current(files),(tab)=>{
-    if((window as any).__hnlStudioRecording===true){alert('Hãy chờ chụp/quay và lưu hoàn tất.');return;}
+    if((window as any).__hnlStudioRecording===true||(window as any).__hnlStudioExporting===true||(window as any).__hnlStudioScanTask===true||(window as any).__hnlStudioRestoring===true){alert('Hãy chờ xử lý và lưu hoàn tất.');return;}
     if(recoveryRef.current){alert('Còn tệp chưa lưu. Hãy cứu tệp trước khi đổi màn hình.');return;}
     if(tab==='capture')setRoute('camera');if(tab==='library')setRoute('library');
     if(tab==='stamp'){setStampsSubTab('templates');setRoute('stamps');}if(tab==='export')setRoute('export');
@@ -202,11 +202,12 @@ export default function App() {
   // Real Android system Back. Recording/finalization must be finished before navigation.
   backRef.current=()=>{
     if(recoveryRef.current){alert('Còn tệp chưa lưu. Hãy cứu tệp trước khi thoát.');return true;}
-    if(exportSheetOpen){if((window as any).__hnlStudioExporting){alert('Đang xuất video, hãy hoàn tất trước khi rời ứng dụng.');return true;}setExportSheetOpen(false);return true;}
+    if(exportSheetOpen){if((window as any).__hnlStudioExporting){alert('Đang xuất tệp, hãy hoàn tất trước khi rời ứng dụng.');return true;}setExportSheetOpen(false);return true;}
+    if((window as any).__hnlStudioRestoring===true){alert('Đang khôi phục ZIP. Hãy chờ hoàn tất.');return true;}
     if(qaModalOpen){setQaModalOpen(false);return true;}
     if((window as any).__hnlStudioRecording===true){alert('Hãy dừng quay và lưu video trước khi thoát camera.');return true;}
     if(route==='review'){setRoute('camera');return true;}
-    if(route==='scanner'){setRoute('library');return true;}
+    if(route==='scanner'){if((window as any).__hnlStudioScanTask===true){alert('Đang xử lý tài liệu; hãy hoàn tất hoặc hủy xử lý trước khi rời ứng dụng.');return true;}setRoute('library');return true;}
     if(route!=='home'){setRoute('home');return true;}
     return false;
   };
@@ -702,6 +703,7 @@ export default function App() {
                   aria-current={isActive?'page':undefined}
                   type="button"
                   onClick={() => {
+                    if((window as any).__hnlStudioScanTask===true||(window as any).__hnlStudioExporting===true||(window as any).__hnlStudioRestoring===true)return;
                     if (tab.id === 'stamps') setStampsSubTab('templates');
                     setRoute(tab.id);
                   }}

@@ -6,7 +6,7 @@ let ts;try{ts=require('../studio-ui/node_modules/typescript')}catch{ts=require('
 const root=path.join(__dirname,'../studio-ui/src/services');
 const ui=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScannerScreen.tsx'),'utf8');
 const restore=ui.split('const restoreScans=async(')[1].split('return <section')[0];
-assert.ok(restore.includes("processed=new Blob([jpegData],{type:'image/jpeg'})"),'ZIP JPEG must have image/jpeg type');
+assert.ok(restore.includes("processed=await readCheckedZipEntry(zip,dir,page.processedPath,'image/jpeg'"),'ZIP JPEG must have image/jpeg type');
 for(const key of ['sharpness:page.sharpness','documentType:page.documentType','splitParentId:','splitRegionCount:'])
  assert.ok(restore.includes(key),'Restore missing scan metadata '+key);
 assert.ok(restore.includes('restoredPageIds=new Map<string,string>()'),'Restore splits must remap parent IDs');
