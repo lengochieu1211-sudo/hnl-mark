@@ -58,6 +58,7 @@ jobs:
           python3 tests/test_studio22_timemark_catalog.py
           python3 tests/test_studio23_rotation.py
           python3 tests/test_studio30_preview_sync.py
+          python3 tests/test_studio26_all_stamps_and_erase.py
           python3 tests/test_studio31_preview_loading.py
           python3 tests/test_studio32_timemark_geometry.py
           node --experimental-strip-types tests/test_studio23_orientation_matrix.mjs
@@ -69,6 +70,7 @@ jobs:
           python3 tests/test_studio36_scanner_ui.py
           node --experimental-strip-types tests/test_studio36_scanner_magnifier.mjs
           node --experimental-strip-types tests/test_studio40_camera_mic_focus.mjs
+          node --experimental-strip-types tests/test_camera_lenses.mjs
           python3 tests/test_studio40_scanner_live_ui.py
           node --experimental-strip-types tests/test_studio40_scanner_live_edges.mjs
           python3 tests/test_studio38_scanner_wiring.py
@@ -77,6 +79,8 @@ jobs:
           node --experimental-strip-types tests/test_studio37_camera_geometry.mjs
           python3 tests/test_studio37_safety.py
           python3 tests/test_studio39_trash_and_native_capture.py
+          python3 tests/test_emulator_guard.py
+          python3 tests/test_test85_package_isolation.py
           node --experimental-strip-types tests/test_studio39_photo_serial.mjs
           python3 tests/test_studio42_picker_bridge.py
           node --experimental-strip-types tests/test_studio42_picker.mjs
@@ -97,6 +101,7 @@ jobs:
         run: |
           npm install --prefix studio-ui --no-audit --no-fund
           npm run lint --prefix studio-ui
+          node --experimental-strip-types tests/test_studio98_zip_bounds.mjs
           npm run build --prefix studio-ui
           node tests/test_document_edges.cjs
           node tests/test_document_edges_realistic.cjs
@@ -104,6 +109,13 @@ jobs:
           node tests/test_studio52_scanner_capture_alignment.cjs
           node tests/test_studio53_scanner_fast_multi_sharp.cjs
           node tests/test_studio54_scanner_restore_pdf.cjs
+          node tests/test_scanner_id_layout.cjs
+          node --experimental-strip-types tests/test_scanner_auto_capture.mjs
+          node --experimental-strip-types tests/test_scanner_illumination.mjs
+          node tests/test_scanner_detail_quality.cjs
+          node --experimental-strip-types tests/test_scanner_print_modes.mjs
+          node --experimental-strip-types tests/test_scanner_print_profile.mjs
+          node --experimental-strip-types tests/test_scanner_text_orientation.mjs
           node tests/test_studio55_scanner_fold_ui.cjs
           node tests/test_studio56_scanner_auto_live_slider.cjs
           node tests/test_studio57_neutral_paper_wood.cjs
@@ -120,6 +132,7 @@ jobs:
           node tests/test_studio67_outer_fold_blueprint.cjs
           node tests/test_studio68_scan_export_atomic.cjs
           node tests/test_studio69_multi_outer_safety.cjs
+          node tests/test_studio96_aged_paper.cjs
           node tests/test_studio70_app_build_info.cjs
           node tests/test_studio71_photo_quality.cjs
           node --experimental-strip-types tests/test_studio71_photo_filters.mjs
@@ -131,3 +144,5 @@ jobs:
           node --experimental-strip-types tests/test_studio77_video_diagnostics.mjs
           node --experimental-strip-types tests/test_studio81_flash.mjs
           node --experimental-strip-types tests/test_studio83_video_safety.mjs
+          node tests/test_capture_recovery_behavior.cjs
+          node tests/test_imported_video_stamp_revision.cjs

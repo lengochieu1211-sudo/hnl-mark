@@ -5,17 +5,26 @@ const fn=path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScanne
 const source=fs.readFileSync(fn,'utf8');
 const result=ts.transpileModule(source,{fileName:fn,reportDiagnostics:true,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});
 assert.equal(result.diagnostics?.length||0,0,'Scanner TSX syntax must parse');
-assert.match(source,/ChevronDown,ChevronRight.*from 'lucide-react'/);
 assert.doesNotMatch(source,/⌄/,'Avoid text-glyph caret');
-for(const label of ['Nắn giấy bị gấp','Tách nhiều giấy tờ','Xoay / lật ảnh']){
- const match=source.match(new RegExp('<summary[^>]*>'+label.replace('/','\\/')+' <span[^>]*><ChevronDown size=\\{20\\}'));
- assert.ok(match,'Lucide ChevronDown required for '+label);
+for(const label of ['Nắn giấy bị gấp','Tách nhiều giấy tờ','Xoay / lật ảnh','Sắp xếp trang','Mẹo chỉnh góc','Hướng dẫn','Hướng dẫn chỉnh màu','Lưu ý an toàn dữ liệu']){
+ assert.ok(source.includes('<DisclosureSummary title="'+label+'"'),'Shared disclosure required: '+label);
 }
-assert.equal((source.match(/<ChevronDown size=\{20\}/g)||[]).length,3,'Three collapse headings');
-assert.ok(source.includes('group-open:rotate-180'),'Chevron rotates on open');
-assert.ok(source.includes('group-open/help:rotate-90'),'Help-chevron rotates independently');
-assert.equal((source.match(/<ChevronRight size=\{16\}/g)||[]).length,5,'Five help sections');
-assert.ok(source.includes('[&::-webkit-details-marker]:hidden'),'Hide browser default disclosure triangle');
+assert.equal((source.match(/<DisclosureSummary /g)||[]).length,8);
+const shared=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/common/DisclosureHeader.tsx'),'utf8');
+const css=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/common/disclosure.css'),'utf8');
+assert.match(shared,/<ChevronDown size=\{16\}/);
+assert.match(css,/details\[open\] > \.hnl-disclosure-trigger > \.hnl-disclosure-chevron/);
+assert.match(css,/rotate\(180deg\)/);
+assert.match(css,/::-webkit-details-marker \{ display: none; \}/);
+for(const file of ['scanner/IdCardPrintSettings.tsx','scanner/ScanPrintControls.tsx','stamps/StampsAndSettingsScreen.tsx','editor/ImageEditorScreen.tsx']){
+ const body=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components',file),'utf8');
+ assert.ok(body.includes('<DisclosureSummary '),'Shared disclosure required: '+file);
+}
+const accord=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/common/AccordionSection.tsx'),'utf8');
+const exp=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/export/ExportActionSheet.tsx'),'utf8');
+for(const body of [accord,exp]) {
+ assert.ok(body.includes('data-hnl-disclosure-trigger="true"')&&body.includes('<DisclosureChevron'),'Shared controlled chevron required');
+}
 const gradle=fs.readFileSync(path.join(__dirname,'../android/app/build.gradle'),'utf8');
-assert.ok(gradle.includes("applicationIdSuffix '.trial2583'")&&gradle.includes('HNLMark STUDIO 83'),'TEST65 APK installs alongside TEST64');
+assert.ok(gradle.includes("applicationIdSuffix '.trial2599'")&&gradle.includes('HNLMark STUDIO 99'),'TEST93 APK isolated from TEST92');
 console.log('PASS TEST65: consistent Lucide collapse icons and isolated debug APK');

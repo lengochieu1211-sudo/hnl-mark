@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Rebuilt from pinned package-lock at build/dev time
+/public/ocr/

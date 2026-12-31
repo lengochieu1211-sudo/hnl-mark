@@ -1,5 +1,6 @@
 import {mediaStampCode} from '../../services/timemarkSerial';
-import React, { useEffect, useRef, useState } from 'react';
+import {DisclosureChevron,DisclosureSummary} from '../common/DisclosureHeader';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
   Crop,
@@ -13,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { CropRatio, ImageEdits, MediaItem, WatermarkConfig, SmartEraseDirection } from '../../types/hnl';
-import {createEditorPreview,clampSmartRect,PHOTO_FILTERS,photoFilterCss,HD_CONTROLS,resolvePhotoEnhance,photoEnhanceKey} from '../../services/smartErase';
+import {createEditorBaseCanvas,createEditorErasedCanvas,createEditorGeometryCanvas,hasPhotoEnhance,clampSmartRect,PHOTO_FILTERS,photoFilterCss,HD_CONTROLS,resolvePhotoEnhance,photoEnhanceKey} from '../../services/smartErase';
 import { DEFAULT_IMAGE_EDITS } from '../../data/mockMedia';
 import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {editedRasterSize} from '../../services/stampPreviewGeometry';
@@ -48,8 +49,9 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
   const [eraseDirection,setEraseDirection]=useState<SmartEraseDirection>('auto');
   const [eraseRect,setEraseRect]=useState<{x:number;y:number;w:number;h:number}|null>(null);
   const eraseStart=useRef<{x:number;y:number}|null>(null);
-  const [previewUrl,setPreviewUrl]=useState<string>('');
   const [erasePreviewUrl,setErasePreviewUrl]=useState<string>('');
+  const [basePreview,setBasePreview]=useState<{mediaId:string;original:Blob|undefined;url:string;canvas:HTMLCanvasElement}|null>(null);
+  const photoCanvasRef=useRef<HTMLCanvasElement|null>(null);
   const [imageSize,setImageSize]=useState<{w:number;h:number}>({w:4,h:3});
   const [sourceSize,setSourceSize]=useState<{mediaId:string;width:number;height:number}|null>(null);
   const [eraseError,setEraseError]=useState('');
@@ -69,40 +71,70 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
   const pinchZoomRef = useRef<number>(1);
 
   const edits = media.edits;
-  // Recreate bitmap only when a geometric/erase operation changes, never on color slider ticks.
-  const structureKey=JSON.stringify([media.id,edits.smartErase||[],edits.cropRatio,edits.rotationDeg,edits.flipHorizontal,photoEnhanceKey(edits)]);
-  // Use the source raster (and the exact crop/rotation output dimensions) just
-  // like PhotoPreview and JPEG export. CSS preview pixels must not resize Timemark.
+  // One bounded source decode per original; rotations and flips reuse its
+  // pixels, instead of revoking and JPEG-encoding both previews per click.
+  const sourceKey=media.rawBlob||media.url;
+  const usableBase=basePreview?.mediaId===media.id&&
+    (media.rawBlob?basePreview.original===media.rawBlob:basePreview.url===media.url)?basePreview.canvas:null;
   useEffect(()=>{
     let cancelled=false;
-    setSourceSize(null);
-    const loadSourceSize=async()=>{
+    setSourceSize(null);setBasePreview(null);
+    if(media.kind!=='photo')return;
+    const load=async()=>{
       const source=media.rawBlob||await(await fetch(media.url)).blob();
       const bitmap=await createImageBitmap(source);
-      try{if(!cancelled)setSourceSize({mediaId:media.id,width:bitmap.width,height:bitmap.height});}
-      finally{bitmap.close();}
+      try{if(!cancelled){
+        const canvas=createEditorBaseCanvas(bitmap);
+        setSourceSize({mediaId:media.id,width:bitmap.width,height:bitmap.height});
+        setBasePreview({mediaId:media.id,original:media.rawBlob,url:media.url,canvas});
+      }}finally{bitmap.close();}
     };
-    void loadSourceSize().catch(()=>{/* Keep the displayed-image fallback available. */});
+    void load().catch(e=>{if(!cancelled)setEraseError('Không mở được ảnh xem trước: '+String(e));});
     return()=>{cancelled=true;};
-  },[media.id,media.rawBlob,media.url]);
-  // Always work from the ORIGINAL Blob, not the already-stamped photo URL.
-  // Release every preview object URL when edits change or the editor unmounts.
+  },[media.id,media.kind,sourceKey]);
+  const eraseKey=JSON.stringify(edits.smartErase||[]);
+  const eraseResult=useMemo(()=>{
+    if(!usableBase)return {canvas:null,error:''};
+    try{return {canvas:createEditorErasedCanvas(usableBase,edits),error:''};}
+    catch(e){return {canvas:null,error:'Không tạo được ảnh xem trước: '+String(e)};}
+  },[usableBase,eraseKey]);
+  const erased=eraseResult.canvas;
+  useEffect(()=>{if(eraseResult.error)setEraseError(eraseResult.error);},[eraseResult.error]);
+  // Swatches retain their unrotated source thumbnail. Encoding is only
+  // repeated when the selected source or actual erase operations change.
   useEffect(()=>{
-    let disposed=false;let urls:string[]=[];
-    const timer=window.setTimeout(async()=>{
-      try{
-        const source=media.rawBlob || await(await fetch(media.url)).blob();
-        const structuralEdits={...edits,brightness:100,contrast:100,saturation:100,photoFilter:'original',filterStrength:0,enhance:resolvePhotoEnhance(edits)};
-        const normal=await createEditorPreview(source,structuralEdits,false);
-        if(disposed)return;
-        const erased=await createEditorPreview(source,structuralEdits,true);
-        if(disposed)return;
-        urls=[URL.createObjectURL(normal),URL.createObjectURL(erased)];
-        setPreviewUrl(urls[0]);setErasePreviewUrl(urls[1]);setEraseError('');
-      }catch(e){if(!disposed)setEraseError('Không tạo được preview chỉnh ảnh: '+String(e));}
-    },100);
-    return ()=>{disposed=true;window.clearTimeout(timer);urls.forEach(url=>URL.revokeObjectURL(url));};
-  },[media.id,media.rawBlob,structureKey]);
+    let disposed=false,url='';
+    if(!erased){setErasePreviewUrl('');return;}
+    erased.toBlob(blob=>{if(disposed||!blob)return;url=URL.createObjectURL(blob);setErasePreviewUrl(url);},'image/jpeg',.88);
+    return()=>{disposed=true;if(url)URL.revokeObjectURL(url);};
+  },[erased]);
+  const geometryKey=JSON.stringify([edits.cropRatio,edits.rotationDeg,edits.flipHorizontal]);
+  const hdKey=photoEnhanceKey(edits);
+  const geometryEdits={...edits,brightness:100,contrast:100,saturation:100,photoFilter:'original',filterStrength:0,enhance:{skinBright:0,skinSmooth:0,sharpness:0,denoise:0,clarity:0,shadows:0}};
+  const enhancedEdits={...geometryEdits,enhance:resolvePhotoEnhance(edits)};
+  const paint=(source:HTMLCanvasElement)=>{
+    const canvas=photoCanvasRef.current;if(!canvas)return;
+    if(canvas.width!==source.width)canvas.width=source.width;
+    if(canvas.height!==source.height)canvas.height=source.height;
+    const ctx=canvas.getContext('2d');if(!ctx)return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(source,0,0);
+    setImageSize(old=>old.w===source.width&&old.h===source.height?old:{w:source.width,h:source.height});
+  };
+  // Draw geometry synchronously before the next paint; expensive HD is
+  // delayed and cancelled on rapid geometry/slider changes.
+  useLayoutEffect(()=>{
+    if(!erased)return;
+    try{paint(activeTab==='erase'?erased:createEditorGeometryCanvas(erased,geometryEdits));setEraseError('');}
+    catch(e){setEraseError('Không tạo được preview chỉnh ảnh: '+String(e));}
+  },[erased,geometryKey,hdKey,activeTab]);
+  useEffect(()=>{
+    if(!erased||activeTab==='erase'||!hasPhotoEnhance(edits))return;
+    const timer=window.setTimeout(()=>{
+      try{paint(createEditorGeometryCanvas(erased,enhancedEdits));}
+      catch(e){setEraseError('Không áp dụng được làm đẹp ảnh xem trước: '+String(e));}
+    },120);
+    return()=>window.clearTimeout(timer);
+  },[erased,geometryKey,hdKey,activeTab]);
 
   // Map touch/pen/mouse precisely to the visible object-contain image pixels.
   const pointAt=(event:React.PointerEvent<HTMLDivElement>)=>{
@@ -140,37 +172,38 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
   };
 
 
-  const commitEdits = (patch: Partial<ImageEdits>) => {
-    setHistory((h) => [...h.slice(-15), edits]);
-    onUpdateEdits(media.id, { ...edits, ...patch });
+  // Synchronous draft reference prevents repeated taps in the same React
+  // frame from reading a stale rotation/flip or dropping undo steps.
+  const latestEditRef=useRef({id:media.id,prop:edits,value:edits});
+  const historyRef=useRef<ImageEdits[]>([]);
+  if(latestEditRef.current.id!==media.id){
+    latestEditRef.current={id:media.id,prop:edits,value:edits};historyRef.current=[];
+  }else if(latestEditRef.current.prop!==edits){
+    latestEditRef.current.prop=edits;latestEditRef.current.value=edits;
+  }
+  const remember=(value:ImageEdits)=>{
+    historyRef.current=[...historyRef.current.slice(-15),value];setHistory(historyRef.current);
   };
-
-  const handleUndo = () => {
-    if (history.length === 0) return;
-    const prev = history[history.length - 1];
-    setHistory((h) => h.slice(0, -1));
-    onUpdateEdits(media.id, prev);
+  const publish=(value:ImageEdits)=>{
+    latestEditRef.current.value=value;onUpdateEdits(media.id,value);
   };
-
-  const handleResetOriginal = () => {
-    setHistory((h) => [...h, edits]);
-    setZoom(1);
-    onUpdateEdits(media.id, { ...DEFAULT_IMAGE_EDITS });
+  const commitEdits=(patch:Partial<ImageEdits>|((current:ImageEdits)=>Partial<ImageEdits>))=>{
+    const current=latestEditRef.current.value;remember(current);
+    publish({...current,...(typeof patch==='function'?patch(current):patch)});
   };
+  const handleUndo=()=>{
+    const prev=historyRef.current.at(-1);if(!prev)return;
+    historyRef.current=historyRef.current.slice(0,-1);setHistory(historyRef.current);publish(prev);
+  };
+  const handleResetOriginal=()=>{
+    remember(latestEditRef.current.value);setZoom(1);publish({...DEFAULT_IMAGE_EDITS});
+  };
+  useEffect(()=>{setHistory(historyRef.current);},[media.id]);
 
+  const resizeDrag=useRef<{id:number;startY:number;startH:number}|null>(null);
   const handleResizeDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    const startH = previewHeightPx;
-    const onMove = (ev: PointerEvent) => {
-      setPreviewHeightPx(Math.min(500, Math.max(200, Math.round(startH + (ev.clientY - startY)))));
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    resizeDrag.current={id:e.pointerId,startY:e.clientY,startH:previewHeightPx};
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -212,12 +245,12 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
     :{width:imageSize.w,height:imageSize.h};
 
   return (
-    <div className="px-4 py-3 space-y-3.5 max-w-4xl mx-auto">
+    <div data-hnl-screen="editor" className="px-4 py-3 space-y-3.5 max-w-4xl mx-auto">
       {/* Top Toolbar: Title + Undo / Reset Original */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="text-[16px] font-semibold text-[#F8FAFC] truncate">Chỉnh sửa ảnh</h1>
-          <p className="text-[11.5px] text-[#94A3B8] truncate">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-[140px]">
+          <h1 className="text-[16px] font-semibold text-[#F8FAFC]">Chỉnh sửa ảnh</h1>
+          <p className="text-[11px] text-[#94A3B8] break-words">
             Giữ nguyên ảnh gốc · Kéo dấu trực tiếp hoặc chụm 2 ngón để zoom ({zoom.toFixed(1)}×)
           </p>
         </div>
@@ -265,13 +298,11 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
               left:imageRect.left,top:imageRect.top,width:imageRect.width,height:imageRect.height,
               transform:`scale(${activeTab==='erase'?1:zoom})`,transition:'transform 140ms ease-out',transformOrigin:'center center'
             }}>
-              <img src={(activeTab==='erase'?erasePreviewUrl:previewUrl)||media.url}
-                alt={media.title}
-                onLoad={e=>{const w=e.currentTarget.naturalWidth||4,h=e.currentTarget.naturalHeight||3;
-                 setImageSize(old=>old.w===w&&old.h===h?old:{w,h});}}
-                referrerPolicy="no-referrer"
+              {erased?<canvas ref={photoCanvasRef} role="img" aria-label={media.title}
+                data-hnl-editor-preview="true" data-rotation={edits.rotationDeg} data-flip={edits.flipHorizontal?'1':'0'}
                 style={{filter:activeTab==='erase'?'none':photoFilterCss(edits)}}
-                className="w-full h-full pointer-events-none" draggable={false}/>
+                className="w-full h-full pointer-events-none"/>:
+                <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8]" role="status">{eraseError||'Đang mở ảnh…'}</div>}
               {activeTab!=='erase'&&<WatermarkOverlay
                 config={watermarkConfig}
                 orientationDeg={media.orientationDeg||0}
@@ -307,6 +338,12 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
         {/* Drag handle to resize viewport height */}
         <div
           onPointerDown={handleResizeDrag}
+          onPointerMove={e=>{const d=resizeDrag.current;if(d?.id===e.pointerId)setPreviewHeightPx(Math.min(500,Math.max(200,Math.round(d.startH+e.clientY-d.startY))));}}
+          onPointerUp={()=>{resizeDrag.current=null;}}
+          onPointerCancel={()=>{resizeDrag.current=null;}}
+          onLostPointerCapture={()=>{resizeDrag.current=null;}}
+          role="slider" aria-label="Chiều cao khung chỉnh ảnh" aria-valuemin={200} aria-valuemax={500} aria-valuenow={previewHeightPx} tabIndex={0}
+          onKeyDown={e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();setPreviewHeightPx(v=>e.key==='Home'?200:e.key==='End'?500:Math.min(500,Math.max(200,v+(e.key==='ArrowUp'?20:-20))));}}
           className="h-7 bg-[#0E182B] hover:bg-[#15233D] flex items-center justify-center cursor-ns-resize touch-none border-t border-white/[0.06]"
           title="Kéo để thay đổi kích thước khung xem"
         >
@@ -315,11 +352,11 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
       </div>
 
       {/* Mode Tabs */}
-      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
+      <div className="grid grid-cols-3 items-stretch gap-2 border-b border-white/[0.08] pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('crop')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition ${
+          className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold transition ${
             activeTab === 'crop'
               ? 'bg-[#E2B74B] text-[#060B14]'
               : 'bg-[#111C30] text-[#94A3B8] hover:text-white'
@@ -330,7 +367,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('color')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition ${
+          className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold transition ${
             activeTab === 'color'
               ? 'bg-[#E2B74B] text-[#060B14]'
               : 'bg-[#111C30] text-[#94A3B8] hover:text-white'
@@ -339,9 +376,9 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
           Ánh sáng &amp; Màu sắc
         </button>
         <button type="button" onClick={()=>{setActiveTab('erase');setEraseRect(null);}}
-          disabled={media.kind!=='photo'} className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 ${
+          disabled={media.kind!=='photo'} className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-40 ${
             activeTab==='erase'?'bg-[#E2B74B] text-[#060B14]':'bg-[#111C30] text-[#94A3B8] hover:text-white'}`}>
-          <Eraser className="w-4 h-4"/> Xóa thông minh
+          <Eraser className="w-4 h-4 shrink-0"/> Xóa thông minh
         </button>
       </div>
 
@@ -374,19 +411,22 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowCropMenu((s) => !s)}
-              className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
+              aria-expanded={showCropMenu}
+              data-hnl-disclosure-trigger="true"
+              className={`hnl-disclosure-trigger px-2 rounded-xl border text-xs font-semibold transition ${
                 showCropMenu || edits.cropRatio !== 'free'
                   ? 'bg-[#E2B74B]/18 border-[#E2B74B] text-[#E2B74B]'
                   : 'bg-[#111C30] border-white/[0.08] text-[#F8FAFC]'
               }`}
             >
               <Crop className="w-4 h-4 shrink-0" />
-              <span className="truncate">Tỷ lệ khung cắt</span>
+              <span className="hnl-disclosure-title">Tỷ lệ khung cắt</span>
+              <DisclosureChevron />
             </button>
 
             <button
               type="button"
-              onClick={() => commitEdits({ centeredFrame: !edits.centeredFrame })}
+              onClick={() => commitEdits(current=>({centeredFrame:!current.centeredFrame}))}
               className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
                 edits.centeredFrame
                   ? 'bg-[#E2B74B]/18 border-[#E2B74B] text-[#E2B74B]'
@@ -399,7 +439,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => commitEdits({ rotationDeg: (edits.rotationDeg + 90) % 360 })}
+              onClick={() => commitEdits(current=>({rotationDeg:(current.rotationDeg+90)%360}))}
               className="min-h-[44px] px-3 rounded-xl bg-[#111C30] border border-white/[0.08] text-xs font-medium text-[#F8FAFC] flex items-center justify-center gap-2 hover:bg-[#17253D]"
             >
               <RotateCw className="w-4 h-4 shrink-0" />
@@ -408,7 +448,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => commitEdits({ flipHorizontal: !edits.flipHorizontal })}
+              onClick={() => commitEdits(current=>({flipHorizontal:!current.flipHorizontal}))}
               className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 ${
                 edits.flipHorizontal
                   ? 'bg-[#E2B74B]/18 border-[#E2B74B] text-[#E2B74B]'
@@ -457,7 +497,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
                 aria-label="Cường độ bộ lọc" onChange={e=>commitEdits({filterStrength:Number(e.target.value)})}
                 className="block w-full mt-2 accent-[#E2B74B] h-2"/>
             </label>}
-            <details className="rounded-lg border border-white/10 p-2 space-y-2"><summary className="text-xs font-semibold text-[#E2B74B] cursor-pointer">Làm đẹp &amp; HD</summary>
+            <details className="rounded-lg border border-white/10 p-2 space-y-2"><DisclosureSummary title="Làm đẹp & HD" />
               {HD_CONTROLS.map(([key,label])=><label key={key} className="block text-xs text-[#CBD5E1]">{label} · {Math.round(resolvePhotoEnhance(edits)[key])}%
                 <input type="range" min={0} max={100} value={resolvePhotoEnhance(edits)[key]} aria-label={label} onChange={ev=>commitEdits({enhanceVersion:2,enhance:{...edits.enhance,[key]:Number(ev.target.value)}})} className="block w-full accent-[#E2B74B]"/>
               </label>)}

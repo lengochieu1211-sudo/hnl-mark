@@ -26,6 +26,7 @@ const altered=[
  ['filter',change('filter','gray')],
  ['sharpen mode',change('sharpness','text')],
  ['sharpen level',change('sharpnessLevel',87)],
+ ['render quality',change('renderQuality','high')],
  ['rotation',change('transformOps',['cw'])],
  ['color',change('colorAdjust',{...edits.DEFAULT_SCAN_COLOR,brightness:40})],
  ['fold warp',change('warpGrid',{axis:'vertical',points:corners.concat(corners)})],
@@ -42,6 +43,6 @@ assert.ok(service.includes("const tx=db.transaction('pages','readwrite'),store=t
 assert.ok(service.includes('!unchangedScanProcessingInputs(current,snapshot)'),'atomic guard checks all output settings');
 assert.ok(ui.includes('await saveProcessedScanIfCurrent(p.id,latest,processed)'));
 assert.ok(!ui.includes('const next={...current,processed,autoProcessPending:false};await putScan(next)'));
-assert.ok(gradle.includes("applicationIdSuffix '.trial2583'"),'TEST69 cannot overwrite TEST68');
-assert.ok(gradle.includes("'HNLMark STUDIO 83'"));
+assert.ok(gradle.includes("applicationIdSuffix '.trial2599'"),'TEST93 cannot overwrite TEST92');
+assert.ok(gradle.includes("'HNLMark STUDIO 99'"));
 console.log('PASS TEST68: stale export rejected on corners/filter/sharpness/colors/warp/origin; TEST APK isolated');

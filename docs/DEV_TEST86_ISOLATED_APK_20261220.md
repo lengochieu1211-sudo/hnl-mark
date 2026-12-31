@@ -1,0 +1,5 @@
+# DEV TEST86 isolated APK — 20/12/2026
+Parent exact a291733f1f31bdc9d7281b8614f3d75ef729b318, 4/4 GitHub workflows PASS, 116/116 local. Parent adds opt-in shadow/clean-paper filters, 21 dedicated synthetic scenarios, no changes to old modes/CCCD/data.
+User explicitly selected TEST86 cài song song after prior debug signer conflict. Change only debug suffix .trial2586 and label HNLMark STUDIO 86, update exact package assertions and isolation contract. Release applicationId vn.hnl.xaydung.hnlmark, versionCode 2548, versionName 2.5.47, namespace, permission, domain and signing untouched. No scanner logic modifications.
+Previous TEST85 .trial2585 signer 772ffbaab2f6f609068f0332e05fbb82b43dd8dbba4e4602222f2a62001cec12 differs from a291733 signer 1acae1692384ac6ef8c4aec2613b3bca4298d209efb413f00dfe0b73cbdda575; same package cannot update. TEST86 private storage is distinct; never uninstall prior app; backup and restore only on explicit user action. No auto transfer; public files remain as before.
+Actual simultaneous install and real-device scanner, print, mic/video/audio and rotation pending. Not Runtime Golden.

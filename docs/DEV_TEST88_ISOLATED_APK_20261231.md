@@ -1,0 +1,6 @@
+# DEV TEST88 — parallel APK — 31/12/2026
+The user responded "Làm tiếp" directly after the proposal to create TEST88 alongside TEST87. Only the debug package identity and related test assertions change from exact DEV HEAD 836e4803c0e89cd1759978d11f68dd2532dc272a (CI 5/5). Main a12cb5859bf0b3b3ff5c4de51de5a88087fb8151 unchanged.
+- Debug suffix .trial2588, label HNLMark STUDIO 88; separate private app data from Production and TEST84/85/86/87. Keep default applicationId, release label, versionCode 2548, versionName 2.5.47, namespace, signing policy, storage paths, camera and scanner logic unchanged.
+- TEST87 signer differs between builds. Never uninstall or clear TEST87, silently migrate or overwrite its data. TEST88 starts with a separate private database. Android public media remains shared. Explicit ZIP backup/restore if desired.
+- Batch text orientation and image quality logic unchanged: current, selected and all visible; per-page OCR; original retained; skip uncertain and pending; cancel; quality/color controls.
+- Validate APK package, label, version, FileProvider authority, v2 signature, OCR assets and embedded HEAD; run CI and emulator smoke. Actual side-by-side installation on the user's Redmi Note 11 and native batch OCR are not yet verified. Debug signing on later CI builds may change: do not promise seamless update with a different signer.

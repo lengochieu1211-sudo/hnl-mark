@@ -37,8 +37,8 @@ assert.equal(selectSavedScanCorners(picture,stale,{corners:detected.corners,conf
 assert.equal(selectSavedScanCorners(frame(false),stale,{corners:detected.corners,confidence:'estimated'},'id-card'),null,'Do not move on wood only');
 assert.equal(selectSavedScanCorners(picture,stale,detected,'paper'),null,'Do not override paper live quad without chroma evidence');
 const ui=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScannerScreen.tsx'),'utf8');
-const handler=ui.split('const captureScanFrame=async()=>')[1].split('const startScanCamera=')[0];
-const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async()=>')[0];
+const handler=ui.split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[1].split('const startScanCamera=')[0];
+const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[0];
 assert.ok(saving.includes('await putScan(page)')&&saving.includes('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'));
 assert.ok(saving.indexOf('await putScan(page)')<saving.indexOf('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'),'Save original before recalculation');
 assert.ok(!handler.includes('await reconcileSavedScanCorners('),'Do not block camera shutter');
@@ -47,8 +47,8 @@ assert.ok(ui.includes('scanDirtyDrafts.current.has(page.id)')&&ui.includes('scan
 assert.ok(fs.readFileSync(path.join(root,'documentScanner.ts'),'utf8').includes('if(!shouldApply()||!current'), 'Check active edits inside IDB transaction');
 const gradle=fs.readFileSync(path.join(__dirname,'../android/app/build.gradle'),'utf8');
 const emulator=fs.readFileSync(path.join(__dirname,'../.github/workflows/android-emulator-smoke.yml'),'utf8');
-assert.match(gradle,/applicationIdSuffix '\.trial2583'/);
-assert.match(gradle,/HNLMark STUDIO 83/);
+assert.match(gradle,/applicationIdSuffix '\.trial2599'/);
+assert.match(gradle,/HNLMark STUDIO 99/);
 assert.ok(!gradle.includes(".trial2547"),'TEST51 debug identity must be preserved separately');
 assert.ok(emulator.includes('HNL_TEST_PACKAGE=vn.hnl.xaydung.hnlmark${TEST_SUFFIX}'),'Emulator targets dynamic TEST52 package ID');
 console.log('PASS TEST52: screenshot-shaped stale quad corrected by stored JPEG, no false crop/overwrite, non-blocking shutter');

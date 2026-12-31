@@ -34,3 +34,19 @@ export function scannerLiveBlendQuad(previous:LiveQuad,next:LiveQuad,weight=.45)
  const alpha=Math.max(0,Math.min(1,weight));
  return previous.map((p,i)=>({x:p.x+(next[i].x-p.x)*alpha,y:p.y+(next[i].y-p.y)*alpha})) as LiveQuad;
 }
+
+/** Require all four corners to agree. A single jumping corner must not be
+ * hidden by the average across the other three. */
+export function scannerLiveMaxDelta(a:LiveQuad,b:LiveQuad):number{
+ return Math.max(...a.map((p,i)=>Math.hypot(p.x-b[i].x,p.y-b[i].y)));
+}
+export function scannerLiveQuadsAgree(a:LiveQuad,b:LiveQuad):boolean{
+ return scannerLiveQuadDelta(a,b)<.055&&scannerLiveMaxDelta(a,b)<.085;
+}
+/** Hold subpixel-sized jitter, follow modest motion smoothly, and avoid
+ * trailing a document that is genuinely moving across the live frame. */
+export function scannerLiveStabilizeQuad(previous:LiveQuad,next:LiveQuad):LiveQuad{
+ const delta=scannerLiveMaxDelta(previous,next);
+ if(delta<=.004)return previous;
+ return scannerLiveBlendQuad(previous,next,delta>=.04?.8:delta>=.015?.55:.3);
+}

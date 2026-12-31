@@ -33,8 +33,8 @@ assert.ok(validCorners(found.corners));
 for(let i=0;i<4;i++){const e=input.quad[i],p=found.corners[i];assert.ok(Math.hypot(p.x-e[0],p.y-e[1])<.09,'corner '+i);}
 assert.equal(detectDocumentEdges(scene(false),'auto').confidence,'manual','Wood alone must not get auto-cropped');
 const ui=fs.readFileSync(path.join(__dirname,'../studio-ui/src/components/scanner/DocumentScannerScreen.tsx'),'utf8');
-const handler=ui.split('const captureScanFrame=async()=>')[1].split('const startScanCamera=')[0];
-const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async()=>')[0];
+const handler=ui.split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[1].split('const startScanCamera=')[0];
+const saving=ui.split('const flushCapturedScanQueue=async()=>')[1].split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[0];
 assert.ok(saving.includes('await putScan(page)')&&saving.includes('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'));
 assert.ok(saving.indexOf('await putScan(page)')<saving.indexOf('queueScanEdgeEstimate(page,frame.split,frame.sessionSerial)'));
 assert.ok(!handler.includes('await suggestDocumentEdges('),'Do not block the shutter on edge analysis');

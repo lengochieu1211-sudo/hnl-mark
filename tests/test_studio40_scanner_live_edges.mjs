@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad}
+import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,scannerLiveQuadsAgree,scannerLiveStabilizeQuad}
  from '../studio-ui/src/services/scannerLiveEdges.ts';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`not close ${a} and ${b}`);
 let scenarios=0;
@@ -33,3 +33,16 @@ const blend=scannerLiveBlendQuad(q,tiny,.5);close(blend[0].x,.105);close(blend[0
 assert.equal(scannerLiveContainRect(0,100,1920,1080),null);
 assert.throws(()=>scannerLiveSourceCrop(0,1080,2));
 console.log(`PASS TEST40 Live Edge: ${scenarios} contain/crop/zoom geometry cases + stable quad confidence math`);
+
+// A single broken corner can pass the old mean test; reject it explicitly.
+const broken=q.map((p,i)=>i===0?{x:p.x+.16,y:p.y}:p);
+assert.ok(scannerLiveQuadDelta(q,broken)<.085);
+assert.equal(scannerLiveQuadsAgree(q,broken),false);
+assert.equal(scannerLiveQuadsAgree(q,tiny),true);
+const jitter=q.map(p=>({x:p.x+.001,y:p.y-.001}));
+assert.equal(scannerLiveStabilizeQuad(q,jitter),q,'hold tiny frame jitter');
+const modest=q.map(p=>({x:p.x+.02,y:p.y}));
+const moved=q.map(p=>({x:p.x+.05,y:p.y}));
+close(scannerLiveStabilizeQuad(q,modest)[0].x,.111);
+close(scannerLiveStabilizeQuad(q,moved)[0].x,.14);
+console.log('PASS anti-jitter: reject corner outlier, deadband, adaptive following');

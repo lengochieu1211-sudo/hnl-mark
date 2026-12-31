@@ -15,6 +15,7 @@ import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import {VideoStampPreview} from '../watermark/VideoStampPreview';
 import { AccordionSection } from '../common/AccordionSection';
+import { DisclosureSummary } from '../common/DisclosureHeader';
 import { HnlLogoPlaceholder } from '../common/HnlBrandMark';
 import {FONT_OPTIONS,watermarkFontFamily} from '../../services/watermarkFonts';
 import {normalizeWatermarkLogo,logoSrc} from '../../services/watermarkLogo';
@@ -32,6 +33,7 @@ interface StampsAndSettingsScreenProps {
   initialSubTab?: 'templates' | 'customize' | 'editor';
   onChangeConfig: (patch: Partial<WatermarkConfig>) => void;
   onUpdateEdits: (mediaId: string, nextEdits: ImageEdits) => void;
+  onOpenLibrary:()=>void;
 }
 
 const COLOR_SWATCHES = ['#E2B74B', '#F8FAFC', '#38BDF8', '#34D399', '#FB923C', '#0E2444'];
@@ -45,6 +47,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
   onChangeConfig: onChangeSelectedConfig,
   onChangeCameraConfig,
   onUpdateEdits,
+  onOpenLibrary,
 }) => {
   const [subTab, setSubTab] = useState<'templates' | 'customize' | 'editor'>(initialSubTab);
   const [stampTarget,setStampTarget]=useState<'camera'|'media'>(initialSubTab==='editor'?'media':'camera');
@@ -99,53 +102,56 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
 
   if (subTab === 'editor') {
     return (
-      <div>
+      <div data-hnl-screen="stamps-editor">
         <div className="px-4 pt-3 flex items-center justify-between gap-2 max-w-4xl mx-auto">
-          <div className="flex items-center gap-1 bg-[#0B1424] p-1 rounded-xl border border-white/[0.08]">
+          <div className="grid grid-cols-3 w-full min-w-0 gap-1 bg-[#0B1424] p-1 rounded-xl border border-white/[0.08]">
             <button
               type="button"
               onClick={() => setSubTab('templates')}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white"
+              className="min-h-11 px-1.5 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white"
             >
               {TEMPLATE_CATALOG_GROUPS.length} Kiểu dấu
             </button>
             <button
               type="button"
               onClick={() => setSubTab('customize')}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white"
+              className="min-h-11 px-1.5 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white"
             >
               Tùy chỉnh dấu
             </button>
             <button
               type="button"
               onClick={() => setSubTab('editor')}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#E2B74B] text-[#060B14]"
+              className="min-h-11 px-1.5 rounded-lg text-xs font-semibold bg-[#E2B74B] text-[#060B14]"
             >
-              Chỉnh sửa ảnh
+              Chỉnh ảnh
             </button>
           </div>
         </div>
-        <ImageEditorScreen
+        {selectedMedia.id==='no-media'?<div className="mx-4 my-3 rounded-2xl border border-white/10 bg-[#0D1626] p-4 text-center space-y-3">
+          <h2 className="text-sm font-semibold">Chưa có ảnh để chỉnh sửa</h2><p className="text-xs text-[#94A3B8]">Chọn ảnh từ thư viện trước khi chỉnh.</p>
+          <button type="button" onClick={onOpenLibrary} className="min-h-11 px-3 rounded-lg bg-[#E2B74B] text-[#071121] text-xs font-semibold">Mở thư viện</button>
+        </div>:<ImageEditorScreen
           media={activeMedia}
           watermarkConfig={config}
           onUpdateEdits={onUpdateEdits}
           onUpdateWatermarkPos={(pos) =>
             onChangeConfig({ positionPreset: 'custom', customPos: pos })
           }
-        />
+        />}
       </div>
     );
   }
 
   return (
-    <div className="px-4 py-3 space-y-3.5 max-w-5xl mx-auto">
+    <div data-hnl-screen="stamps" className="px-4 py-3 space-y-3.5 max-w-5xl mx-auto">
       {/* Sub-navigation tabs inside Cài dấu */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 bg-[#0B1424] p-1 rounded-xl border border-white/[0.08]">
+        <div className="grid grid-cols-3 w-full min-w-0 gap-1 bg-[#0B1424] p-1 rounded-xl border border-white/[0.08]">
           <button
             type="button"
             onClick={() => setSubTab('templates')}
-            className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition ${
+            className={`min-h-11 px-1.5 rounded-lg text-xs font-semibold transition ${
               subTab === 'templates'
                 ? 'bg-[#E2B74B] text-[#060B14]'
                 : 'text-[#94A3B8] hover:text-white'
@@ -156,18 +162,18 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
           <button
             type="button"
             onClick={() => setSubTab('customize')}
-            className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition ${
+            className={`min-h-11 px-1.5 rounded-lg text-xs font-semibold transition ${
               subTab === 'customize'
                 ? 'bg-[#E2B74B] text-[#060B14]'
                 : 'text-[#94A3B8] hover:text-white'
             }`}
           >
-            Tùy chỉnh chi tiết
+            Tùy chỉnh dấu
           </button>
           <button
             type="button"
             onClick={() => setSubTab('editor')}
-            className="min-h-[36px] px-3 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white flex items-center gap-1"
+            className="min-h-11 px-1.5 rounded-lg text-xs font-medium text-[#94A3B8] hover:text-white flex items-center justify-center gap-1"
           >
             <Sliders className="w-3.5 h-3.5" />
             <span>Chỉnh ảnh</span>
@@ -275,7 +281,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                       </span>}
                     </div>
                     <div className="p-2.5 space-y-0.5 flex-1 min-h-[74px]">
-                      <div className="text-[13px] font-semibold text-[#F8FAFC]">{group.title}</div>
+                      <div className="text-xs font-semibold text-[#F8FAFC]">{group.title}</div>
                       <div className="text-[11px] text-[#94A3B8]">{group.description}</div>
                     </div>
                   </button>
@@ -304,7 +310,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
         <div className="rounded-2xl bg-[#0D1626] border border-white/[0.08] px-3.5 py-1">
           <div className="flex flex-wrap items-center justify-between gap-2 py-3 border-b border-white/10">
             <div>
-              <p className="text-[13px] font-semibold text-[#F8FAFC]">Định dạng dấu</p>
+              <p className="text-xs font-semibold text-[#F8FAFC]">Định dạng dấu</p>
               <p className="text-[11px] text-[#94A3B8]">Khôi phục màu, chữ, vị trí và hiển thị; giữ nguyên nội dung, mẫu dấu và ảnh/video.</p>
             </div>
             <button type="button" aria-label="Khôi phục mặc định tùy chỉnh dấu"
@@ -333,10 +339,10 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
               </div>
               {config.customShowLocation!==false&&<input aria-label="Địa chỉ trên dấu tùy chỉnh" type="text" value={config.locationText}
                 onChange={e=>onChangeConfig({locationText:e.target.value,locationSource:'manual'})}
-                placeholder="Địa chỉ / vị trí công trình" className="w-full min-h-9 rounded-lg bg-[#111C30] border border-white/10 px-2.5 text-[13px]"/>}
+                placeholder="Địa chỉ / vị trí công trình" className="w-full min-h-9 rounded-lg bg-[#111C30] border border-white/10 px-2.5 text-xs"/>}
               {config.customShowNote!==false&&<input aria-label="Ghi chú trên dấu tùy chỉnh" type="text" value={config.customNote}
                 onChange={e=>onChangeConfig({customNote:e.target.value})} placeholder="Ghi chú tự chọn"
-                className="w-full min-h-9 rounded-lg bg-[#111C30] border border-white/10 px-2.5 text-[13px]"/>}
+                className="w-full min-h-9 rounded-lg bg-[#111C30] border border-white/10 px-2.5 text-xs"/>}
               <label className="flex items-center gap-2 text-[12px] text-[#CBD5E1]">Đặt dấu tại
                 <select aria-label="Vị trí dấu tùy chỉnh" value={config.positionPreset}
                   onChange={e=>onChangeConfig({positionPreset:e.target.value as WatermarkPositionPreset})}
@@ -361,7 +367,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
           >
             <div className="grid sm:grid-cols-2 gap-2.5">
               <label className="flex items-center justify-between gap-2 px-3 h-9 rounded-lg bg-[#111C30] border border-white/[0.07]">
-                <span className="text-[13px] text-[#F8FAFC]">Lấy giờ tự động</span>
+                <span className="text-xs text-[#F8FAFC]">Lấy giờ tự động</span>
                 <input
                   type="checkbox"
                   checked={config.autoTime}
@@ -376,7 +382,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                   onChangeConfig({ dateFormat: e.target.value as WatermarkConfig['dateFormat'] })
                 }
                 aria-label="Định dạng ngày giờ"
-                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC] font-mono-tabular"
+                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC] font-mono-tabular"
               >
                 <option value="DD/MM/YYYY HH:mm:ss">DD/MM/YYYY HH:mm:ss</option>
                 <option value="YYYY-MM-DD HH:mm">YYYY-MM-DD HH:mm</option>
@@ -388,7 +394,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 value={config.dateTimeIso.slice(0, 16)}
                 disabled={config.autoTime}
                 onChange={(e) => onChangeConfig({ dateTimeIso: `${e.target.value}:00` })}
-                className="sm:col-span-2 h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC] disabled:opacity-45 font-mono-tabular"
+                className="sm:col-span-2 h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC] disabled:opacity-45 font-mono-tabular"
               />
             </div>
           </AccordionSection>
@@ -404,7 +410,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
               <select value={config.locationSource||'manual'}
                 onChange={e=>onChangeConfig({locationSource:e.target.value as WatermarkConfig['locationSource']})}
                 aria-label="Nguồn vị trí của ảnh"
-                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]">
+                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]">
                 <option value="manual">Nhập vị trí thủ công</option>
                 <option value="photo">GPS từ ảnh đã chọn (EXIF JPEG nếu có)</option>
                 <option value="device">GPS hiện tại từ điện thoại (xin quyền)</option>
@@ -427,7 +433,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 value={config.locationText}
                 onChange={(e) => onChangeConfig({ locationText: e.target.value })}
                 placeholder="Nhập địa chỉ hiện trường..."
-                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]"
+                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
               />
               <div className="grid sm:grid-cols-2 gap-2">
                 <input
@@ -436,10 +442,10 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                   disabled={config.locationSource==='photo'||config.locationSource==='none'}
                   onChange={(e) => onChangeConfig({ coordinates: e.target.value })}
                   placeholder="Tọa độ GPS..."
-                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC] font-mono-tabular"
+                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC] font-mono-tabular"
                 />
                 <label className="flex items-center justify-between gap-2 px-3 h-9 rounded-lg bg-[#111C30] border border-white/[0.07]">
-                  <span className="text-[13px] text-[#F8FAFC]">Hiện tọa độ GPS</span>
+                  <span className="text-xs text-[#F8FAFC]">Hiện tọa độ GPS</span>
                   <input
                     type="checkbox"
                     checked={config.showCoordinates}
@@ -464,7 +470,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 value={config.customTitle}
                 onChange={(e) => onChangeConfig({ customTitle: e.target.value })}
                 placeholder="Tiêu đề / Hạng mục"
-                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]"
+                className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
               />
               <div className="grid sm:grid-cols-2 gap-2">
                 <input
@@ -472,14 +478,14 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                   value={config.inspectorName}
                   onChange={(e) => onChangeConfig({ inspectorName: e.target.value })}
                   placeholder="Người thực hiện"
-                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]"
+                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
                 />
                 <input
                   type="text"
                   value={config.customNote}
                   onChange={(e) => onChangeConfig({ customNote: e.target.value })}
                   placeholder="Ghi chú ngắn"
-                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]"
+                  className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
                 />
               </div>
             </div>
@@ -496,7 +502,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
               value={config.fontKey}
               onChange={(e) => onChangeConfig({ fontKey: e.target.value as WatermarkFontKey })}
               aria-label="Chọn font chữ dấu thời gian"
-              className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13.5px] text-[#F8FAFC]"
+              className="w-full h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
             >
               {FONT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
@@ -522,7 +528,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 onChange={(e) => onChangeConfig({ fontSizePx: Number(e.target.value) })}
                 className="flex-1 accent-[#E2B74B] h-1.5"
               />
-              <span className="text-[13px] font-mono-tabular text-[#E2B74B] w-11 text-right">
+              <span className="text-xs font-mono-tabular text-[#E2B74B] w-11 text-right">
                 {config.fontSizePx}px
               </span>
             </div>
@@ -537,7 +543,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
           >
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12.5px] text-[#94A3B8] mr-1">Màu nhấn:</span>
+                <span className="text-xs text-[#94A3B8] mr-1">Màu nhấn:</span>
                 {COLOR_SWATCHES.map((hex) => (
                   <button
                     key={hex}
@@ -552,7 +558,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 ))}
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-[12.5px] text-[#94A3B8] shrink-0">Độ đậm nền dấu</span>
+                <span className="text-xs text-[#94A3B8] shrink-0">Độ đậm nền dấu</span>
                 <input
                   type="range"
                   min={0}
@@ -567,8 +573,6 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 </span>
               </div>
             </div>
-          </AccordionSection>
-
           {config.templateId==='timemark'&&(
             <div className="rounded-xl border border-[#E2B74B]/30 bg-[#0D1626] p-3 space-y-2">
               <p className="text-xs text-[#CBD5E1]">Timemark gốc: không có nền tối và logo khi chưa bật riêng.</p>
@@ -587,6 +591,8 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
             </div>
           )}
 
+          </AccordionSection>
+
           {/* Optional Timemark logo is OFF by default; other templates preserve original toggle. */}
           <AccordionSection
             title="7. Logo độc lập – 4 góc / tự kéo"
@@ -600,7 +606,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                   checked={config.templateId==='timemark' ? !!config.timemarkLogoEnabled : config.showLogo}
                   onChange={e => onChangeConfig(config.templateId==='timemark' ? {timemarkLogoEnabled:e.target.checked} : {showLogo:e.target.checked})}
                   className="accent-[#E2B74B] w-4 h-4" />
-                <span className="text-[13px]">Hiển thị logo trên ảnh / video</span>
+                <span className="text-xs">Hiển thị logo trên ảnh / video</span>
               </label>
               <div className="flex items-center gap-3 rounded-lg px-3 py-2 bg-[#111C30] border border-white/[0.07]">
                 {config.logoImageDataUrl
@@ -622,7 +628,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 <span className="text-xs text-[#94A3B8]">Vị trí logo</span>
                 <select value={config.logoPosition||'top-right'}
                   onChange={e=>onChangeConfig({logoPosition:e.target.value as WatermarkPositionPreset})}
-                  className="w-full h-9 rounded-lg bg-[#111C30] text-[13px] border border-white/[0.07] px-2">
+                  className="w-full h-9 rounded-lg bg-[#111C30] text-xs border border-white/[0.07] px-2">
                   <option value="top-left">Trên trái</option>
                   <option value="top-right">Trên phải</option>
                   <option value="bottom-left">Dưới trái</option>
@@ -697,13 +703,13 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 value={config.photoCodePrefix}
                 onChange={(e) => onChangeConfig({ photoCodePrefix: e.target.value.toUpperCase() })}
                 placeholder="Tiền tố"
-                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC] font-mono-tabular"
+                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC] font-mono-tabular"
               />
               <input
                 type="number"
                 value={config.photoCodeSeq}
                 onChange={(e) => onChangeConfig({ photoCodeSeq: Number(e.target.value) || 1 })}
-                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC] font-mono-tabular"
+                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC] font-mono-tabular"
               />
               <label className="flex items-center justify-between px-2.5 h-9 rounded-lg bg-[#111C30] border border-white/[0.07]">
                 <span className="text-xs text-[#F8FAFC]">Hiện</span>
@@ -725,7 +731,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
             onToggle={() => toggleAcc('per-photo')}
           >
             <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#111C30] border border-white/[0.07]">
-              <span className="text-[13px] text-[#F8FAFC]">
+              <span className="text-xs text-[#F8FAFC]">
                 Lưu riêng mẫu dấu cho từng ảnh đã chọn
               </span>
               <input
@@ -751,7 +757,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                   onChangeConfig({ defaultAspectRatio: e.target.value as AspectRatioMode })
                 }
                 aria-label="Tỷ lệ khung mặc định"
-                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-[13px] text-[#F8FAFC]"
+                className="h-9 px-2.5 rounded-lg bg-[#111C30] border border-white/[0.07] text-xs text-[#F8FAFC]"
               >
                 <option value="4:3">Khung mặc định 4:3</option>
                 <option value="16:9">Khung mặc định 16:9</option>
@@ -776,7 +782,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
               <div className="sm:col-span-2 space-y-2 pt-1 border-t border-white/10">
                 <label className="block text-[12px] text-[#CBD5E1]">Định dạng video khi quay hoặc chèn dấu</label>
                 <select value={config.videoFormat||'auto'} onChange={e=>onChangeConfig({videoFormat:e.target.value as WatermarkConfig['videoFormat']})}
-                  aria-label="Định dạng xuất video" className="w-full h-9 rounded-lg px-2 bg-[#111C30] text-[#F8FAFC] border border-white/[0.07] text-[13px]">
+                  aria-label="Định dạng xuất video" className="w-full h-9 rounded-lg px-2 bg-[#111C30] text-[#F8FAFC] border border-white/[0.07] text-xs">
                   <option value="auto">Tự động – MP4 nếu mã hóa được, nếu không WebM</option>
                   <option value="mp4">MP4 – bắt buộc hỗ trợ H.264/AAC</option>
                   <option value="webm">WebM – VP8/Opus</option>
@@ -795,10 +801,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
       )}
       {/* Read-only app details. Does not touch camera, stamp, or offline data. */}
       <details aria-label="Thông tin phiên bản ứng dụng" className="rounded-xl border border-white/[0.09] bg-[#0D1626] text-[12px] text-[#CBD5E1]">
-        <summary className="min-h-11 flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 text-[#F8FAFC]">
-          <span className="font-semibold">Thông tin ứng dụng</span>
-          <span className="text-[#E2B74B]">v{hnlBuildInfo.version}</span>
-        </summary>
+        <DisclosureSummary title="Thông tin ứng dụng" trailing={`v${hnlBuildInfo.version}`} />
         <div className="border-t border-white/10 px-3 py-2.5 space-y-1.5">
           <p>Ứng dụng: HNL Mark {isAndroidApk() ? '(Android APK offline)' : '(Web)'}</p>
           <p>Phiên bản: <strong className="text-white">{hnlBuildInfo.version}</strong></p>

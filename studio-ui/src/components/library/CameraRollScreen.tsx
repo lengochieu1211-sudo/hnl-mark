@@ -54,7 +54,7 @@ export const CameraRollScreen:React.FC<Props>=({items,initialId,onBackToCamera,o
     }
     touchStartX.current=null;
   };
-  return <section className="relative flex flex-1 min-h-0 flex-col w-full h-full bg-[#02050A] text-white overflow-hidden" data-hnl-camera-roll="true">
+  return <section className="relative flex flex-1 min-h-0 flex-col w-full h-full bg-[#02050A] text-white overflow-hidden" data-hnl-camera-roll="true" data-hnl-screen="camera-roll">
     <header className="relative z-10 shrink-0 flex items-center justify-between gap-3 px-3 py-2 bg-[#07101D]/90 border-b border-white/10"
       style={{paddingTop:'max(8px,var(--hnl-safe-top))'}}>
       <button type="button" onClick={onBackToCamera} aria-label="Quay lại camera" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/10"><ArrowLeft className="w-6 h-6"/></button>
@@ -71,7 +71,7 @@ export const CameraRollScreen:React.FC<Props>=({items,initialId,onBackToCamera,o
       {active?.kind==='video'? <video key={active.id} src={active.url} playsInline controls preload="metadata" className="max-w-full max-h-full w-auto h-auto object-contain" />
       : active ? <div className="w-full h-full" style={{transform:`scale(${zoom})`,transition:pinchDist.current?'none':'transform 120ms ease'}}>
            <PhotoPreview key={active.id} media={active} config={active.captureWatermark||DEFAULT_WATERMARK_CONFIG}/></div>
-      : <div className="flex flex-col items-center gap-3 p-5 text-center text-[#94A3B8]"><Images className="w-11 h-11"/><p>Chưa có ảnh hoặc video đã chụp.</p><button type="button" onClick={onBackToCamera} className="px-4 py-2 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold">Chụp ảnh</button></div>}
+      : <div className="flex flex-col items-center gap-3 p-5 text-center text-[#94A3B8]"><Images className="w-11 h-11"/><p className="text-xs">Chưa có ảnh hoặc video đã chụp.</p><button type="button" onClick={onBackToCamera} className="px-4 py-2 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold">Chụp ảnh</button></div>}
       {active&&viewerTools&&ordered.length>1&&<>
         <button type="button" onClick={e=>{e.stopPropagation();step(-1);}} disabled={activeIndex===0} aria-label="Ảnh trước" className="absolute left-1 top-1/2 -translate-y-1/2 p-2 bg-black/35 rounded-full disabled:opacity-20"><ChevronLeft className="w-6 h-6"/></button>
         <button type="button" onClick={e=>{e.stopPropagation();step(1);}} disabled={activeIndex===ordered.length-1} aria-label="Ảnh tiếp theo" className="absolute right-1 top-1/2 -translate-y-1/2 p-2 bg-black/35 rounded-full disabled:opacity-20"><ChevronRight className="w-6 h-6"/></button>

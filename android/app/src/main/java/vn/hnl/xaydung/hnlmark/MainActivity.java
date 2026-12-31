@@ -7,6 +7,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.hardware.display.DisplayManager;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CameraCharacteristics;
+import android.util.SizeF;
 import android.graphics.Color;
 import android.location.Address;
 import android.location.Geocoder;
@@ -80,6 +83,9 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private LinearLayout chromeTabs;
     private WebView web;
+    private volatile NativeWideCamera nativeWide;
+    private volatile boolean cameraForeground=false;
+    private synchronized NativeWideCamera wideCamera(){if(nativeWide==null)nativeWide=new NativeWideCamera(this);return nativeWide;}
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private ValueCallback<Uri[]> fileCallback;
@@ -748,12 +754,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        cameraForeground=true;
         if(cameraOrientationListener!=null && cameraOrientationListener.canDetectOrientation())cameraOrientationListener.enable();
         if (web != null) web.onResume();
         publishOrientation(true);
     }
 
     @Override protected void onPause() {
+        cameraForeground=false;
+        if(nativeWide!=null)nativeWide.stop(null);
         if(cameraOrientationListener!=null)cameraOrientationListener.disable();
         if (web != null) web.onPause();
         super.onPause();
@@ -775,6 +784,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if(nativeWide!=null){nativeWide.shutdown();nativeWide=null;}
         if(cameraOrientationListener!=null)cameraOrientationListener.disable();
         if(displayManager!=null&&displayRotationListener!=null)
             displayManager.unregisterDisplayListener(displayRotationListener);
@@ -1020,6 +1030,35 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){finishReverseGeocode(token,"");}
     }
 
+    /** Query only exposed color rear cameras; metadata is advisory, no camera session is opened.
+     * A single focal length plus physical sensor size estimates the long-edge field of view.
+     * Logical multi-focal sources are not labeled ultrawide by metadata alone. */
+    private String rearCameraInfo(){
+        JSONArray rows=new JSONArray();
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return rows.toString();
+        try{
+            CameraManager manager=(CameraManager)getSystemService(CAMERA_SERVICE);
+            if(manager==null)return rows.toString();
+            for(String id:manager.getCameraIdList()){
+                try{
+                    CameraCharacteristics c=manager.getCameraCharacteristics(id);
+                    Integer facing=c.get(CameraCharacteristics.LENS_FACING);
+                    if(facing==null||facing!=CameraCharacteristics.LENS_FACING_BACK)continue;
+                    int[] capabilities=c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+                    boolean color=false;
+                    if(capabilities!=null)for(int cap:capabilities)if(cap==CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE)color=true;
+                    if(!color)continue;
+                    float[] focal=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                    SizeF sensor=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                    if(focal==null||focal.length!=1||focal[0]<=0||sensor==null)continue;
+                    double fov=Math.toDegrees(2*Math.atan(Math.max(sensor.getWidth(),sensor.getHeight())/(2*focal[0])));
+                    if(Double.isFinite(fov)&&fov>0&&fov<180)rows.put(new JSONObject().put("id",id).put("fovDeg",fov));
+                }catch(Exception ignored){/* hardware metadata unavailable: no guessed identity */}
+            }
+        }catch(Exception ignored){/* camera still works with normal WebView selector */}
+        return rows.toString();
+    }
+
     /** Exposed only to trusted appassets content; all external WebView URLs blocked. */
     public final class NativeBridge {
         @JavascriptInterface public String beginSave(String name, String mime) {
@@ -1041,6 +1080,15 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void reverseGeocode(String token,double latitude,double longitude){
             reverseDeviceAddress(token,latitude,longitude);
         }
+        @JavascriptInterface public String getRearCameraInfo(){return rearCameraInfo();}
+        @JavascriptInterface public boolean hasNativeWide(){return cameraForeground&&wideCamera().available();}
+        @JavascriptInterface public String getNativeWideDiagnostic(){return wideCamera().diagnostic();}
+        @JavascriptInterface public String startNativeWide(int edge){return cameraForeground?wideCamera().start(edge):"";}
+        @JavascriptInterface public String nativeWideStatus(String token){return nativeWide==null?"{\"state\":\"closed\"}":nativeWide.status(token);}
+        @JavascriptInterface public String nativeWidePreview(String token,long seq){return nativeWide==null?"":nativeWide.previewFrame(token,seq);}
+        @JavascriptInterface public boolean nativeWideCapture(String token,int quality){return cameraForeground&&nativeWide!=null&&nativeWide.capture(token,quality);}
+        @JavascriptInterface public String nativeWideStill(String token){return nativeWide==null?"":nativeWide.takeStill(token);}
+        @JavascriptInterface public void stopNativeWide(String token){if(nativeWide!=null)nativeWide.stop(token);}
         @JavascriptInterface public void openDeviceGallery(){MainActivity.this.openDeviceGallery();}
         @JavascriptInterface public void pickedBatchFinished(String batchId,int imported,int failed,String firstError){
             runOnUiThread(()->completePickedBatch(batchId,imported,failed,firstError));

@@ -19,7 +19,9 @@ assert "lightboxItem.kind==='video' ? <video" in lib and 'controls playsInline p
 assert "activeMedia.kind==='video'" in exps and '<video src={activeMedia.url} controls' in exps
 assert 'stampImportedVideo(await getBlob(it)' in exp
 assert "disabled={busy||targetItems.length!==1}" in exp
-assert 'await onStampedMedia?.(it,blob,cfg)' in exp
+assert 'validatedItem=await onStampedMedia(it,blob,cfg)' in exp
+assert 'onValidateVideo?.(it)' in exp and 'onValidateVideo?.(validatedItem)' in exp
+assert exp.index('onValidateVideo?.(validatedItem)') < exp.index('if(sharing)await shareFromDevice')
 assert '__hnlStudioExporting' in exp and '__hnlStudioExporting' in app
 assert 'await storeMedia(updated)' in app and 'stampedBlob:stamped' in app
 assert 'URL.createObjectURL(mediaFile)' in app and 'detectedType' in app

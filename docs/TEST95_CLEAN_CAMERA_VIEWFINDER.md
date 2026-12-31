@@ -1,0 +1,2 @@
+# TEST95 — Khung ngắm tối giản
+31/12/2026: anh Hiếu yêu cầu không hiện Camera gốc và dòng ghi chú bên dưới. Bỏ cả hai khỏi khung ngắm; giữ Camera gốc trong popup chất lượng ảnh chỉ khi cần, không tự mở. Chú thích lỗi chỉ xuất hiện tạm thời khi người dùng thử thao tác. Giữ zoom thật bằng chụm/tách; không giả lập góc rộng. Hiển thị mức ống kính thật trong selector thay vì ghi chú riêng. Browser fixture phải kiểm tra khung ngắm gọn, fallback trong popup, cancel/restart và ảnh thật. TEST95 cài song song .trial2595, main/PROD không đổi.
