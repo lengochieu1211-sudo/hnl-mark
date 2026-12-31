@@ -36,11 +36,13 @@ export async function openNativeWide(edge:number,aborted:()=>boolean,onLost:(mes
   }
   if(aborted())throw Error('Đã hủy đổi camera');
   stream=canvas.captureStream(10);
+  const frameTrack=stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack|undefined;
+  frameTrack?.requestFrame?.();
   const pump=async()=>{
    if(stopped||aborted()){stop();return;}
    try{
     const next=state();if(next.state!=='ready')throw Error(next.error||'Camera2 đã ngắt');
-    if(next.sequence>seq){const raw=b.nativeWidePreview(token,seq);if(raw){const img=await decode(raw);if(stopped||aborted())return;rotate(canvas,img,next.rotation);seq=next.sequence;lastFrame=Date.now();}}
+    if(next.sequence>seq){const raw=b.nativeWidePreview(token,seq);if(raw){const img=await decode(raw);if(stopped||aborted())return;rotate(canvas,img,next.rotation);seq=next.sequence;lastFrame=Date.now();frameTrack?.requestFrame?.();}}
    if(next.capturing)lastFrame=Date.now();
     if(Date.now()-lastFrame>4500)throw Error('Camera2 không cập nhật khung ngắm');
    }catch(e){stop();if(!aborted())onLost(String(e));return;}

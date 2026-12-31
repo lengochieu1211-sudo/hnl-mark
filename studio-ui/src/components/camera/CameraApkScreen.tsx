@@ -246,7 +246,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           });
           if(closed){wide.stop();return;}
           nativeWideRef.current=wide;startingStream=wide.stream;streamRef.current=wide.stream;
-          if(liveRef.current){liveRef.current.srcObject=wide.stream;await liveRef.current.play().catch(()=>{});}
+          if(liveRef.current){liveRef.current.srcObject=wide.stream;let timer:ReturnType<typeof setTimeout>|undefined;try{await Promise.race([liveRef.current.play(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Khung ngắm Camera2 quá thời gian')),6500);})]);}finally{if(timer!==undefined)clearTimeout(timer);}}
           if(closed){wide.stop();return;}
           setRearLensActual(wide.label);setTorchSupported(false);setCameraReady(true);setAndroidCameraActive(true);return;
         }
@@ -303,7 +303,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         }
       }catch(e){if(!closed){
         if(effectiveRearPhotoLens!==normalRearLens){
-          setRearLensNotice('Không mở được ống kính đã chọn; trở về camera thường. '+(effectiveRearPhotoLens===androidWideLens?nativeWideDiagnostic():''));
+          setRearLensNotice('Không mở được ống kính đã chọn; trở về camera thường. '+(effectiveRearPhotoLens===androidWideLens?String(e instanceof Error?e.message:e).slice(0,120)+' · '+nativeWideDiagnostic():''));
           setRearPhotoLens(normalRearLens);
           setRearLensActual('');
         }else setCameraError(e instanceof Error?e.message:String(e));
