@@ -22,6 +22,31 @@ with sync_playwright() as p:
     assert 'scale(1)' in view.get_attribute('style')
     page.screenshot(path=str(OUT/'all-34-pinch-unavailable.png'))
     page.get_by_role('button',name='Đóng camera về trang chính').click()
+    # APK-like fixture with no public wide route: no useless 1× dropdown.
+    page.evaluate('''()=>{window.HNLAndroidBridge={
+      hasNativeWide:()=>false,getRearCameraInfo:()=> '[]',getNativeWideDiagnostic:()=>JSON.stringify({permission:true,camera2Ids:2,routes:0}),cameraState:()=>{},
+      beginSave:()=> 'test',appendSave:()=>true,finishSave:()=>true,abortSave:()=>{},getSaveDestination:()=> 'fixture'
+    };}''')
+    page.get_by_role('navigation',name='Điều hướng chính').get_by_role('button',name='Camera',exact=True).click()
+    oem=page.get_by_role('button',name='Camera gốc',exact=True)
+    oem.wait_for()
+    page.wait_for_function("!Array.from(document.querySelectorAll('button')).find(x=>x.innerText==='Camera gốc').disabled")
+    assert not lens.is_visible()
+    page.get_by_text('Android cấp 2 camera · 0 đường góc rộng',exact=False).wait_for()
+    page.screenshot(path=str(OUT/'all-36-oem-camera-fallback.png'))
+    input=page.locator('input[type=file][capture=environment]')
+    with page.expect_file_chooser() as chooser:
+        oem.click()
+    assert not page.get_by_role('button',name='VIDEO',exact=True).is_enabled()
+    # Cancel returns to the built-in viewfinder; no phantom image.
+    input.evaluate("(el)=>el.dispatchEvent(new Event('cancel'))")
+    page.wait_for_function("Array.from(document.querySelectorAll('button')).some(x=>x.innerText==='Camera gốc'&&!x.disabled)")
+    with page.expect_file_chooser() as chooser:
+        oem.click()
+    chooser.value.set_files({'name':'oem-wide-fixture.jpg','mimeType':'image/jpeg','buffer':base64.b64decode(jpeg(1200,900,'green'))})
+    page.wait_for_function("""async()=>{const storage=await import('/src/services/mediaStorage.ts');return (await storage.loadMedia()).some(x=>x.id.startsWith('cam-oem-')&&x.resolutionLabel==='1200 × 900');}""",timeout=20000)
+    page.wait_for_function("Array.from(document.querySelectorAll('button')).some(x=>x.innerText==='Camera gốc'&&!x.disabled)")
+    page.get_by_role('button',name='Đóng camera về trang chính').click()
     page.evaluate('''([preview,still])=>{let session=false,seq=0,shot=false;window.__wideMock={started:0,stopped:0,shots:0};window.HNLAndroidBridge={
       hasNativeWide:()=>true,getRearCameraInfo:()=> '[]',getNativeWideDiagnostic:()=>JSON.stringify({permission:true,camera2Ids:3,routes:1}),cameraState:()=>{},
       startNativeWide:()=>{session=true;window.__wideMock.started++;return 'fixture';},
@@ -53,5 +78,5 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('select[aria-label=\"Ống kính camera sau\"]').value==='normal' && !document.querySelector('select[aria-label=\"Ống kính camera sau\"]').disabled",timeout=15000)
     assert page.evaluate('window.__wideMock.stopped')==1
     assert not errors,errors
-    print('PASS browser pinch unsupported, Camera2 fixture preview, full-resolution still, switch back and stop. NOT physical hardware.')
+    print('PASS browser pinch unsupported, OEM camera fallback UI/cancel/import, Camera2 fixture preview, full-resolution still, switch back and stop. NOT physical hardware.')
     browser.close()

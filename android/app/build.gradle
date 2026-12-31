@@ -18,8 +18,8 @@ android {
             versionNameSuffix '-studio-test'
             // Parallel installation: NEVER uninstall a previous HNLMark
             // while its offline photo library has not been ZIP-backed up.
-            applicationIdSuffix '.trial2593'
-            resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 93'
+            applicationIdSuffix '.trial2594'
+            resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 94'
         }
         release {
             resValue 'string', 'hnlmark_application_name', 'HNL Mark'
