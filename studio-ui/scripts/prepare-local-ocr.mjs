@@ -2,6 +2,7 @@
 // and copies it into dist. APK packager copies dist recursively.
 import {copyFileSync,mkdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -14,13 +15,15 @@ const files=[
  ['tesseract.js-core/LICENSE','TESSERACT_CORE_LICENSE.txt'],
  ['tesseract.js-core/tesseract-core-lstm.wasm.js','tesseract-core-lstm.wasm.js'],
  ['tesseract.js-core/tesseract-core-simd-lstm.wasm.js','tesseract-core-simd-lstm.wasm.js'],
- ['@tesseract.js-data/vie/4.0.0_best_int/vie.traineddata.gz','vie.traineddata.gz'],
- ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz','eng.traineddata.gz'],
+ ['@tesseract.js-data/vie/4.0.0_best_int/vie.traineddata.gz','vie.traineddata'],
+ ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz','eng.traineddata'],
 ];
 const manifest={};
 for(const [source,name] of files){
  const src=path.join(root,'node_modules',source),dst=path.join(dir,name);
- copyFileSync(src,dst);
+ // aapt automatically gunzips and renames .gz assets. Use plain traineddata
+ // in both Web and Android so the worker always asks for the exact same URL.
+ if(source.endsWith('.gz'))writeFileSync(dst,gunzipSync(readFileSync(src)));else copyFileSync(src,dst);
  const bytes=readFileSync(dst);manifest[name]={bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
 }
 writeFileSync(path.join(dir,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');

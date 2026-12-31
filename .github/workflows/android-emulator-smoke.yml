@@ -57,6 +57,7 @@ jobs:
             python3 android/scripts/package_web.py
             python3 android/scripts/audit_android.py
             (cd android && gradle :app:assembleDebug --no-daemon)
+            python3 tests/verify_scanner_ocr_apk.py android/app/build/outputs/apk/debug/app-debug.apk | tee android-smoke-evidence/ocr-assets.txt
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell pm grant ${HNL_TEST_PACKAGE} android.permission.CAMERA
             adb shell pm grant ${HNL_TEST_PACKAGE} android.permission.RECORD_AUDIO

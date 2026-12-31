@@ -35,8 +35,8 @@ with sync_playwright() as pw:
         print(f'{filename}: {result} ({time.monotonic()-t:.1f}s)',flush=True)
         assert (result['reliable'] and result['turn']==(-angle)%360) if angle is not None else (not result['reliable'] and result['reason']=='uncertain'), result
     if not os.environ.get('HNL_ORIENTATION_UI_ONLY'):
-        assert any('vie.traineddata.gz' in u for u in local_ocr),local_ocr
-        assert any('eng.traineddata.gz' in u for u in local_ocr),local_ocr
+        assert any('vie.traineddata' in u for u in local_ocr),local_ocr
+        assert any('eng.traineddata' in u for u in local_ocr),local_ocr
         assert any('wasm.js' in u for u in local_ocr),local_ocr
     # Seed an existing unmodified, upside-down page and exercise actual controls.
     page.evaluate("""async b64=>{

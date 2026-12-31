@@ -22,7 +22,7 @@ export async function detectScannerTextOrientation(blob:Blob,signal?:AbortSignal
   const base=localAssetBase();
   const created=await createWorker('vie+eng',OEM.LSTM_ONLY,{
    workerPath:base+'worker.min.js',corePath:base,langPath:base,
-   workerBlobURL:false,cacheMethod:'none',gzip:true,logger:()=>{},errorHandler:()=>cancel()
+   workerBlobURL:false,cacheMethod:'none',gzip:false,logger:()=>{},errorHandler:()=>cancel()
   });
   if(stopped){await created.terminate();return fallback('cancelled');}
   worker=created;
