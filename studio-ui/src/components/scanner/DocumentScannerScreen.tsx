@@ -6,6 +6,7 @@ import {ArrowDown,ArrowLeft,ArrowUp,Camera,Download,FileImage,FileText,Folder,Fo
 import {saveToDevice} from '../../services/deviceBridge';
 import {IdCardPrintSettings} from './IdCardPrintSettings';
 import {ScanPrintControls} from './ScanPrintControls';
+import {processScanBatchPage,scanBatchTargets,type ScanBatchScope} from '../../services/scannerBatchEdits';
 import {detectScannerTextOrientation,textRotationOps} from '../../services/scannerTextOrientation';
 import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdCardPagePlan} from '../../services/scannerPrintLayout';
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
@@ -67,6 +68,13 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  const [dragFocus,setDragFocus]=useState<ScanPoint|null>(null);
  const [lensViewport,setLensViewport]=useState<{left:number;top:number}|null>(null);
  const [working,setWorking]=useState(false),[notice,setNotice]=useState(''),[problem,setProblem]=useState('');
+ const [batchScope,setBatchScope]=useState<ScanBatchScope>('selected');
+ const [batchFilter,setBatchFilter]=useState<ScanFilter>('enhance');
+ const [batchSharpness,setBatchSharpness]=useState(45);
+ const [batchQuality,setBatchQuality]=useState<ScanQuality>('high');
+ const [batchApplyColor,setBatchApplyColor]=useState(false);
+ const [batchColor,setBatchColor]=useState<ScanColorAdjust>({...DEFAULT_SCAN_COLOR});
+ const [batchRunning,setBatchRunning]=useState(false),[batchStatus,setBatchStatus]=useState('');
  const [paper,setPaper]=useState<ScanPaper>('A4'),[landscape,setLandscape]=useState(false);
  const [pdfPrintMode,setPdfPrintMode]=useState<'saved'|ScanPrintMode>('saved');
  const [printProfile,setPrintProfile]=useState<ScanPrintProfile>(()=>readPrintProfile());
@@ -426,6 +434,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    scanSharpnessDraft,scanSharpnessLevelDraft,scanQualityDraft,scanOpsDraft,scanColorDraft]);
  const visible=useMemo(()=>pages.filter(p=>currentFolder==='*'||p.folderId===currentFolder).sort((a,b)=>a.order-b.order||a.createdAt-b.createdAt),[pages,currentFolder]);
  const chosen=visible.filter(p=>selection.includes(p.id));
+ const batchTargets=scanBatchTargets(visible,selection,editingId,batchScope);
  const firstPrintPage=chosen.find(p=>p.id===printPreviewPageId)||chosen[0];
  const printPreviewKey=firstPrintPage?JSON.stringify([firstPrintPage.id,pdfPrintMode,printProfile]):'';
  // Any selected page can be compared with the saved scan. Debounce sliders,
@@ -851,6 +860,63 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   return next.processed!;
  };
  const editingHasUnsavedCorners=!!editing&&(cornerDraft.some((p,i)=>Math.abs(p.x-editing.corners[i].x)>1e-6||Math.abs(p.y-editing.corners[i].y)>1e-6)||filterDraft!==editing.filter||scanSharpnessDraft!==(editing.sharpness||'off')||scanSharpnessLevelDraft!==scanSharpnessPercent(editing)||scanQualityDraft!==safeScanQuality(editing.renderQuality)||JSON.stringify(scanOpsDraft)!==JSON.stringify(safeScanOps(editing.transformOps))||JSON.stringify(scanColorDraft)!==JSON.stringify(safeScanColor(editing.colorAdjust))||JSON.stringify(scanWarpDraft)!==JSON.stringify(editing.warpGrid||null));
+ const applyScanBatch=async(kind:'rotate'|'quality')=>{
+  if(working||!batchTargets.length)return;
+  if(editingHasUnsavedCorners&&batchTargets.some(p=>p.id===editingId)){
+   setBatchStatus('Có ảnh đang chỉnh chưa lưu. Hãy lưu trước khi xử lý hàng loạt.');return;
+  }
+  if(dragPointerId.current!==null)return;
+  const targets=[...batchTargets];
+  if(batchScope==='all'&&!window.confirm('Áp dụng cho '+targets.length+' ảnh trong '+scopeName+'? Ảnh gốc được giữ nguyên.'))return;
+  const quality={filter:batchFilter,sharpnessLevel:batchSharpness,quality:batchQuality,color:batchApplyColor?batchColor:undefined};
+  const controller=new AbortController();abortProcessing.current=controller;
+  setBatchRunning(true);
+  await task(kind==='rotate'?'Đang tự xoay ảnh theo chữ…':'Đang chỉnh chất lượng ảnh…',async()=>{
+   const counts={saved:0,upright:0,uncertain:0,'not-ready':0,stale:0,error:0};
+   let completed=0;
+   try{
+    for(const target of targets){
+     if(controller.signal.aborted||!scanMounted.current)break;
+     setBatchStatus('Đang xử lý '+(completed+1)+'/'+targets.length+' · '+target.name);
+     try{
+      const latest=await getScan(target.id);
+      if(!latest||latest.folderId!==target.folderId){counts.stale++;completed++;continue;}
+      const result=await processScanBatchPage(latest,kind,quality,controller.signal,()=>scanMounted.current);
+      if(result.status==='canceled')break;
+      counts[result.status]++;
+      if(result.status==='saved'){
+       const next=result.page;
+       scanDirtyDrafts.current.add(next.id);
+       if(scanMounted.current){
+        setPages(prev=>prev.map(p=>p.id===next.id?next:p));
+        if(scannerEditingIdRef.current===next.id){
+         setCornerDraft(next.corners);setScanWarpDraft(next.warpGrid||null);
+         setFilterDraft(next.filter);setScanSharpnessDraft(next.sharpness||'off');
+         setScanSharpnessLevelDraft(scanSharpnessPercent(next));setScanQualityDraft(safeScanQuality(next.renderQuality));
+         setScanOpsDraft(safeScanOps(next.transformOps));setScanColorDraft(safeScanColor(next.colorAdjust));setShowResult(true);
+        }
+       }
+      }
+      completed++;
+     }catch(error){
+      if(controller.signal.aborted||!scanMounted.current)break;
+      counts.error++;completed++;console.warn('Giữ nguyên trang scan khi xử lý thất bại:',target.id,error);
+     }
+    }
+    const summary=(controller.signal.aborted?'Đã hủy · ':'Hoàn tất · ')+counts.saved+'/'+targets.length+' ảnh đã lưu'+
+     (counts.upright?' · '+counts.upright+' đúng chiều':'')+
+     (counts.uncertain?' · '+counts.uncertain+' chưa rõ chiều chữ':'')+
+     (counts['not-ready']?' · '+counts['not-ready']+' chưa sẵn sàng':'')+
+     (counts.stale?' · '+counts.stale+' đã thay đổi':'')+
+     (counts.error?' · '+counts.error+' lỗi':'')+
+     (completed<targets.length?' · '+(targets.length-completed)+' chưa thực hiện':'')+'. Ảnh gốc giữ nguyên.';
+    if(scanMounted.current){setBatchStatus(summary);setNotice(summary);}
+   }finally{
+    if(abortProcessing.current===controller)abortProcessing.current=null;
+    if(scanMounted.current)setBatchRunning(false);
+   }
+  });
+ };
  const splitCurrentPage=async()=>{
   if(!editing)return;
   if(editingHasUnsavedCorners||safeScanOps(editing.transformOps).length||editing.warpGrid){
@@ -1120,7 +1186,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    <div className="rounded-2xl border border-white/10 bg-[#0D1729] p-3 space-y-2">
      <div className="flex gap-2 items-center"><FolderPlus size={17} className="text-[#E2B74B]"/><h2 className="font-semibold text-sm">Thư mục scan</h2></div>
      <div className="flex gap-2 overflow-x-auto pb-1 hnl-scroll">
-       {[{id:'*',name:'Tất cả'}, {id:'',name:'Chưa phân loại'}, ...folders].map(f=><button key={f.id||'root'} onClick={()=>{setCurrentFolder(f.id);setSelection([]);}} className={`min-h-9 whitespace-nowrap px-3 rounded-xl border text-xs ${currentFolder===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A] text-[#D2DAE6]'}`}>{f.name}</button>)}
+       {[{id:'*',name:'Tất cả'}, {id:'',name:'Chưa phân loại'}, ...folders].map(f=><button key={f.id||'root'} disabled={working} onClick={()=>{setCurrentFolder(f.id);setSelection([]);}} className={`min-h-9 whitespace-nowrap px-3 rounded-xl border text-xs ${currentFolder===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A] text-[#D2DAE6]'}`}>{f.name}</button>)}
      </div>
      <div className="flex items-center gap-2"><input value={folderName} onChange={e=>setFolderName(e.target.value)} maxLength={70} placeholder="Tên thư mục mới (VD: CCCD, Hồ sơ…)" className="min-w-0 flex-1 h-10 bg-[#081323] border border-white/15 rounded-lg px-3 text-xs"/>
        <button disabled={working||!folderName.trim()} onClick={()=>void addFolder()} className="min-h-10 px-3 bg-[#E2B74B] text-[#071121] rounded-lg text-xs font-semibold disabled:opacity-50">Tạo</button></div>
@@ -1128,14 +1194,14 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    </div>
    <div className="rounded-2xl border border-white/10 bg-[#0D1729] p-3 space-y-3">
      <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-sm">{scopeName} · {visible.length} trang</h2>
-       <button className="text-xs text-[#E2B74B]" onClick={()=>setSelection(selection.length===visible.length?[]:visible.map(p=>p.id))}>{selection.length===visible.length&&visible.length?'Bỏ chọn':'Chọn tất cả'}</button></div>
+       <button className="text-xs text-[#E2B74B]" disabled={working} onClick={()=>setSelection(chosen.length===visible.length?[]:visible.map(p=>p.id))}>{chosen.length===visible.length&&visible.length?'Bỏ chọn':'Chọn tất cả'}</button></div>
      {!visible.length&&<p className="text-xs text-[#94A3B8] py-6 text-center">Chưa có tài liệu. Chụp hoặc chọn ảnh từ máy để bắt đầu.</p>}
      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
        {visible.map((page,i)=><div key={page.id} draggable={!working} onDragStart={()=>setDraggingId(page.id)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void dropPage(page.id);}} onDragEnd={()=>setDraggingId(null)}
          className="rounded-xl overflow-hidden border border-white/10 bg-[#121F34]">
          <button className="w-full relative bg-[#07101F] h-40" onClick={()=>editPage(page)}><img src={displayUrls[page.id]} alt={page.name} className="w-full h-full object-contain"/><span className="absolute top-1 left-1 bg-black/70 rounded px-2 text-xs">{i+1}</span>
            {!page.processed&&<span className="absolute bottom-1 right-1 text-[10px] bg-amber-900/80 px-1.5 rounded">Chưa làm phẳng</span>}</button>
-         <div className="p-2 min-w-0 space-y-1"><div className="flex min-w-0 gap-2 items-center"><input type="checkbox" aria-label={`Chọn ${page.name}`} checked={selection.includes(page.id)} onChange={e=>setSelection(old=>e.target.checked?[...old,page.id]:old.filter(id=>id!==page.id))} className="accent-[#E2B74B]"/><span className="block min-w-0 truncate text-xs flex-1" title={page.name}>{page.name}</span></div>
+         <div className="p-2 min-w-0 space-y-1"><div className="flex min-w-0 gap-2 items-center"><input type="checkbox" aria-label={`Chọn ${page.name}`} checked={selection.includes(page.id)} disabled={working} onChange={e=>setSelection(old=>e.target.checked?[...old,page.id]:old.filter(id=>id!==page.id))} className="accent-[#E2B74B]"/><span className="block min-w-0 truncate text-xs flex-1" title={page.name}>{page.name}</span></div>
            <div className="flex gap-1 items-center justify-between"><button disabled={working||i===0} onClick={()=>void movePage(page.id,-1)} title="Lên một vị trí" className="min-w-8 min-h-8 grid place-items-center disabled:opacity-25"><ArrowUp size={15}/></button>
              <button disabled={working||i===visible.length-1} onClick={()=>void movePage(page.id,1)} title="Xuống một vị trí" className="min-w-8 min-h-8 grid place-items-center disabled:opacity-25"><ArrowDown size={15}/></button>
              <select aria-label="Chuyển ảnh sang thư mục" value={page.folderId} onChange={e=>void updatePageFolder(page.id,e.target.value)} className="min-w-0 max-w-[90px] bg-[#09111E] rounded text-[11px]"><option value="">Chưa phân loại</option>{folders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>
@@ -1144,7 +1210,39 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      </div>
      <details className="group/help text-[11px] text-[#94A3B8]"><summary className="list-none [&::-webkit-details-marker]:hidden flex min-h-8 items-center gap-1.5 cursor-pointer text-[#E2B74B]"><ChevronRight size={16} strokeWidth={2.25} aria-hidden="true" className="shrink-0 transition-transform duration-200 group-open/help:rotate-90"/>Sắp xếp trang</summary><p className="mt-1 flex items-center gap-1"><Move size={13}/>Kéo thả ảnh hoặc dùng mũi tên trên điện thoại.</p></details>
    </div>
-   {editing&&<div className="rounded-2xl border border-[#E2B74B]/30 bg-[#0D1729] p-3 space-y-3" data-hnl-scan-corners="true" ref={scanEditorRegionRef}>
+   {visible.length>0&&<details className="group/batch rounded-2xl border border-white/10 bg-[#0D1729] p-3 space-y-3">
+    <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer flex items-center justify-between gap-2 text-sm font-semibold">
+     <span className="flex items-center gap-2"><ScanLine size={17} className="text-[#E2B74B]"/>Xử lý ảnh hàng loạt</span><ChevronRight size={17} className="group-open/batch:rotate-90 transition-transform"/>
+    </summary>
+    <fieldset disabled={working} className="min-w-0 space-y-3">
+     <label className="flex flex-col gap-1 text-xs">Phạm vi xử lý
+      <select aria-label="Phạm vi xử lý ảnh" value={batchScope} onChange={e=>{setBatchScope(e.target.value as ScanBatchScope);setBatchStatus('');}} className="min-w-0 w-full bg-[#101E32] border border-white/15 rounded-lg min-h-10 px-2">
+       <option value="current">Ảnh đang chỉnh ({visible.some(p=>p.id===editingId)?1:0})</option>
+       <option value="selected">Ảnh đã chọn ({chosen.length})</option>
+       <option value="all">{currentFolder==='*'?'Tất cả ảnh':'Tất cả trong thư mục'} ({visible.length})</option>
+      </select>
+     </label>
+     <button type="button" disabled={working||!batchTargets.length} onClick={()=>void applyScanBatch('rotate')} className="min-h-11 w-full rounded-lg bg-[#E2B74B] text-[#071121] font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-40"><RotateCw size={16}/>Tự xoay {batchTargets.length} ảnh theo chữ</button>
+     <div className="border-t border-white/10 pt-3 space-y-2">
+      <label className="flex flex-col text-xs gap-1">Bộ lọc chất lượng
+       <select aria-label="Bộ lọc chất lượng hàng loạt" value={batchFilter} onChange={e=>{const next=e.target.value as ScanFilter;setBatchFilter(next);if(next==='detail'||isScanPrintMode(next))setBatchSharpness(old=>Math.max(old,65));}} className="w-full min-h-10 bg-[#101E32] border border-white/15 rounded-lg px-2">
+        {FILTERS.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+       </select>
+      </label>
+      <label className="flex items-center gap-2 text-xs"><span className="w-[105px] shrink-0">Tăng độ nét {batchSharpness}%</span><input aria-label="Tăng độ nét hàng loạt" type="range" min="0" max="100" step="5" value={batchSharpness} onChange={e=>setBatchSharpness(Number(e.target.value))} className="min-w-0 flex-1 accent-[#E2B74B]"/></label>
+      <label className="flex items-center justify-between gap-2 text-xs">Chất lượng ảnh
+       <select aria-label="Chất lượng ảnh hàng loạt" value={batchQuality} onChange={e=>setBatchQuality(safeScanQuality(e.target.value))} className="min-w-0 bg-[#101E32] border border-white/15 rounded-lg min-h-9 px-2"><option value="standard">Tiêu chuẩn · 2200 px</option><option value="high">Nét cao · 3000 px</option></select>
+      </label>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={batchApplyColor} onChange={e=>setBatchApplyColor(e.target.checked)} className="accent-[#E2B74B]"/>Áp dụng cả chỉnh màu (nếu bỏ chọn, giữ màu đã chỉnh riêng)</label>
+      {batchApplyColor&&([['brightness','Độ sáng'],['contrast','Tương phản'],['saturation','Độ bão hòa']] as const).map(([key,label])=><label key={key} className="flex items-center gap-2 text-xs"><span className="w-[105px] shrink-0">{label} {batchColor[key]}%</span><input aria-label={label+' hàng loạt'} type="range" min="0" max="200" step="5" value={batchColor[key]} onChange={e=>setBatchColor(old=>safeScanColor({...old,[key]:Number(e.target.value)}))} className="min-w-0 flex-1 accent-[#E2B74B]"/></label>)}
+      {isScanPrintMode(batchFilter)&&<p className="text-[11px] text-[#AEBBD0]">Kiểm tra chữ, mã QR và họa tiết bảo an sau khi áp dụng bộ lọc in rõ.</p>}
+      <button type="button" disabled={working||!batchTargets.length} onClick={()=>void applyScanBatch('quality')} className="min-h-11 w-full rounded-lg bg-[#17253D] border border-[#E2B74B]/40 text-[#E2B74B] font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-40"><Save size={16}/>Áp dụng chất lượng {batchTargets.length} ảnh</button>
+     </div>
+    </fieldset>
+    <p className="text-[11px] text-[#94A3B8]">Giữ ảnh gốc, góc cắt riêng và thư mục. Tự xoay chỉ lưu khi nhận diện chắc chiều chữ; bỏ qua ảnh chưa sẵn sàng.</p>
+    {batchStatus&&<p role="status" aria-live="polite" className="text-xs text-[#E2B74B] break-words">{batchStatus}</p>}
+   </details>}
+   {editing&&!batchRunning&&<div className="rounded-2xl border border-[#E2B74B]/30 bg-[#0D1729] p-3 space-y-3" data-hnl-scan-corners="true" ref={scanEditorRegionRef}>
      <div className="flex items-center justify-between gap-2 min-w-0"><h2 className="min-w-0 flex-1 truncate font-semibold text-sm" title={editing.name}>Chỉnh {scanWarpDraft?.points.length||4} điểm · {editing.name}</h2><button onClick={()=>setEditingId(null)} className="min-w-9 min-h-9 grid place-items-center" aria-label="Đóng chỉnh góc"><X size={18}/></button></div>
      <div className="flex items-center justify-between gap-2 text-[11px] text-[#94A3B8]" role="status" aria-live="polite">
       <span>{editing.autoProcessPending&&!scanDirtyDrafts.current.has(editing.id)?'Đang nhận diện từ ảnh gốc…':

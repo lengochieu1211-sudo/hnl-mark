@@ -218,6 +218,34 @@ export async function saveProcessedScanIfCurrent(id:string,snapshot:ScanPage,pro
  });
 }
 
+/** Batch edits may change only derived processing settings and JPEG bytes.
+ * Compare the latest record in the same transaction; never recreate deleted
+ * pages or rewrite originals, names, order, folders or split metadata. */
+export type ScanBatchEdit=Pick<ScanPage,'corners'|'warpGrid'|'transformOps'|'filter'|'sharpness'|'sharpnessLevel'|'renderQuality'|'colorAdjust'>;
+export async function saveScanBatchEditIfCurrent(snapshot:ScanPage,edit:ScanBatchEdit,processed:Blob,shouldApply:()=>boolean):Promise<ScanPage|null>{
+ if(!processed?.size||processed.type!=='image/jpeg'||!validCorners(edit.corners)||
+  (edit.warpGrid&&!validScanWarp(edit.corners,edit.warpGrid)))return null;
+ const db=await database();
+ return new Promise<ScanPage|null>((resolve,reject)=>{
+  const tx=db.transaction('pages','readwrite'),store=tx.objectStore('pages');let saved:ScanPage|null=null;
+  tx.oncomplete=()=>{db.close();resolve(saved)};
+  tx.onabort=()=>{db.close();reject(tx.error||Error('Không thể lưu ảnh xử lý hàng loạt'))};
+  tx.onerror=()=>{};
+  const request=store.get(snapshot.id);
+  request.onsuccess=()=>{
+   const current=request.result as ScanPage|undefined;
+   if(!current||!shouldApply()||current.autoProcessPending||
+    current.createdAt!==snapshot.createdAt||current.folderId!==snapshot.folderId||
+    current.processed?.size!==snapshot.processed?.size||current.processed?.type!==snapshot.processed?.type||
+    !unchangedScanProcessingInputs(current,snapshot))return;
+   saved={...current,corners:edit.corners,warpGrid:edit.warpGrid,transformOps:edit.transformOps,
+    filter:edit.filter,sharpness:edit.sharpness,sharpnessLevel:edit.sharpnessLevel,
+    renderQuality:edit.renderQuality,colorAdjust:edit.colorAdjust,processed,autoProcessPending:false};
+   store.put(saved);
+  };
+ });
+}
+
 /** Restore every scanned page and folder in ONE IndexedDB transaction. If any
  * image fails to be stored (quota, ID collision, corruption), the transaction
  * rolls back completely and existing user scans remain untouched. */
