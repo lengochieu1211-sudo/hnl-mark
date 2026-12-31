@@ -200,12 +200,15 @@ export function applySmartErase(canvas:HTMLCanvasElement,operations:SmartEraseOp
  }
 }
 function blankCanvas(w:number,h:number){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c;}
-function sourceBitmap(bitmap:ImageBitmap,edits:ImageEdits,maxEdge:number,onlyErase:boolean){
+function sourceEraseCanvas(bitmap:ImageBitmap|HTMLCanvasElement,edits:ImageEdits,maxEdge:number){
  const scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
  let canvas=blankCanvas(bitmap.width*scale,bitmap.height*scale),ctx=canvas.getContext('2d');
  if(!ctx)throw Error('Không tạo được bộ xử lý ảnh.');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
  applySmartErase(canvas,edits.smartErase||[]);
- if(onlyErase)return canvas;
+ return canvas;
+}
+function geometryCanvas(input:HTMLCanvasElement,edits:ImageEdits,preserveInput=false){
+ let canvas=input;
  // Crop before rotation; always crop a NEW canvas without changing the source.
  const ratio=edits.cropRatio;
  const ratios:Record<string,number>={'1:1':1,'4:3':4/3,'3:4':3/4,'16:9':16/9,'9:16':9/16};
@@ -223,6 +226,8 @@ function sourceBitmap(bitmap:ImageBitmap,edits:ImageEdits,maxEdge:number,onlyEra
   g.drawImage(canvas,-canvas.width/2,-canvas.height/2);
   canvas=next;
  }
+ // Cached editor pixels are read-only. Export owns its temporary input.
+ if(preserveInput&&canvas===input&&hasPhotoEnhance(edits)){const copy=blankCanvas(canvas.width,canvas.height);const g=copy.getContext('2d');if(!g)throw Error('Không tạo được bộ xử lý ảnh.');g.drawImage(canvas,0,0);canvas=copy;}
  applyPhotoEnhance(canvas,resolvePhotoEnhance(edits),edits.enhanceVersion);
  const filter=photoFilterCss(edits);
  if(filter!=='brightness(100%) contrast(100%) saturate(100%)'){
@@ -233,7 +238,21 @@ function sourceBitmap(bitmap:ImageBitmap,edits:ImageEdits,maxEdge:number,onlyEra
  return canvas;
 }
 export function createEditedCanvas(bitmap:ImageBitmap,edits:ImageEdits,maxEdge=Infinity,onlyErase=false){
- return sourceBitmap(bitmap,edits,maxEdge,onlyErase);
+ const erased=sourceEraseCanvas(bitmap,edits,maxEdge);
+ return onlyErase?erased:geometryCanvas(erased,edits);
+}
+/** Decode/resize once for interactive editor. Source image and export unchanged. */
+export function createEditorBaseCanvas(bitmap:ImageBitmap,maxEdge=1440):HTMLCanvasElement{
+ const scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
+ const canvas=blankCanvas(bitmap.width*scale,bitmap.height*scale),ctx=canvas.getContext('2d');
+ if(!ctx)throw Error('Không tạo được ảnh xem trước');
+ ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);return canvas;
+}
+export function createEditorErasedCanvas(base:HTMLCanvasElement,edits:ImageEdits):HTMLCanvasElement{
+ return edits.smartErase?.length?sourceEraseCanvas(base,edits,Infinity):base;
+}
+export function createEditorGeometryCanvas(erased:HTMLCanvasElement,edits:ImageEdits):HTMLCanvasElement{
+ return geometryCanvas(erased,edits,true);
 }
 export async function createEditorPreview(blob:Blob,edits:ImageEdits,onlyErase=false,maxEdge=1440):Promise<Blob>{
  const bitmap=await createImageBitmap(blob);

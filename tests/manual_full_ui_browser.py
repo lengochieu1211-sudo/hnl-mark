@@ -101,6 +101,44 @@ with sync_playwright() as pw:
     page.get_by_role('heading',name='Chỉnh sửa ảnh').wait_for()
     editor=page.locator('[data-hnl-screen="editor"]')
     controls('[data-hnl-screen="editor"]','editor')
+    # Rapid taps in one JS frame: every orientation is accumulated, no
+    # source decode/JPEG encoding is required for the displayed canvas.
+    canvas=editor.locator('[data-hnl-editor-preview="true"]')
+    canvas.wait_for()
+    page.wait_for_function("document.querySelector('[data-hnl-editor-preview]')?.width===900")
+    page.evaluate("""()=>{window.__editorDecodeCount=0;window.__realCreateImageBitmap=window.createImageBitmap;
+      window.createImageBitmap=(...a)=>{window.__editorDecodeCount++;return window.__realCreateImageBitmap(...a);};
+      const root=document.querySelector('[data-hnl-screen=editor]');
+      const button=t=>Array.from(root.querySelectorAll('button')).find(b=>b.innerText.trim()===t);
+      for(let i=0;i<5;i++)button('Xoay 90°').click();
+      for(let i=0;i<3;i++)button('Lật ngang').click();
+    }""")
+    page.wait_for_function("""()=>{const c=document.querySelector('[data-hnl-editor-preview]');return c?.dataset.rotation==='90'&&c?.dataset.flip==='1'&&c.width===650&&c.height===900;}""")
+    assert page.evaluate('window.__editorDecodeCount')==0,'Rotation/flip must reuse the decoded source'
+    page.evaluate("()=>{window.createImageBitmap=window.__realCreateImageBitmap;}")
+    match=page.evaluate("""async()=>{
+      const storage=await import('/src/services/mediaStorage.ts'),svc=await import('/src/services/smartErase.ts');
+      let m;for(let i=0;i<100;i++){
+        m=(await storage.loadMedia()).find(x=>x.title==='QA photo 1');
+        if(m?.edits.rotationDeg===90&&m?.edits.flipHorizontal===true)break;
+        await new Promise(r=>setTimeout(r,40));
+      }
+      if(m?.edits.rotationDeg!==90||m?.edits.flipHorizontal!==true)return false;
+      const bmp=await createImageBitmap(m.rawBlob);try{
+       const expected=svc.createEditedCanvas(bmp,m.edits,1440),actual=document.querySelector('[data-hnl-editor-preview]');
+       if(actual.width!==expected.width||actual.height!==expected.height)return false;
+       const a=actual.getContext('2d').getImageData(0,0,actual.width,actual.height).data;
+       const b=expected.getContext('2d').getImageData(0,0,expected.width,expected.height).data;
+       return a.every((v,i)=>v===b[i]);
+      }finally{bmp.close();}
+    }""")
+    assert match,'Editor rapid rotation/flip pixels must match export and saved edits'
+    snap('all-38-editor-rapid-rotate-flip',canvas)
+    editor.get_by_role('button',name='Hoàn tác',exact=True).click()
+    page.wait_for_function("document.querySelector('[data-hnl-editor-preview]')?.dataset.flip==='0'")
+    editor.get_by_role('button',name='Khôi phục gốc',exact=True).click()
+    page.wait_for_function("document.querySelector('[data-hnl-editor-preview]')?.dataset.rotation==='0'")
+    print('PASS eight rapid same-frame editor operations, zero redundant decodes, exact pixel parity, undo/reset')
     slider=editor.get_by_role('slider',name='Chiều cao khung chỉnh ảnh',exact=True)
     old=int(slider.get_attribute('aria-valuenow'))
     slider.press('ArrowUp')
