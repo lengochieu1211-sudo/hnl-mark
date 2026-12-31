@@ -23,6 +23,13 @@ assert.ok(cap.includes('if(paused)return;')&&cam.includes('?.setPaused(true)')&&
 assert.ok(cam.includes('?.updateView(zoomLevel,exposureFactor)')&&cap.includes('Math.min(5,currentZoom)'));
 assert.ok(cam.includes('if(document.hidden||streamRef.current!==stream||!stream.active)'));
 assert.ok(cam.includes('photoCaptureLock.current||startPendingRef.current||cameraControlsLocked'));
-assert.ok(app.includes("alert('Hãy chờ chụp/quay và lưu hoàn tất.');return;"));
+// Native tab switch must stay blocked during recording/finalization and other file operations.
+const bridge=app.indexOf('setupAndroidBridge(files=>pickerRef.current(files),(tab)=>{');
+assert.ok(bridge>=0,'native tab handler must exist');
+const nativeTabGuard=app.slice(bridge).split('\n')[1]?.trim();
+assert.ok(nativeTabGuard?.startsWith('if(')&&nativeTabGuard.endsWith(';return;}'),'native tab guard must be the first branch before navigation');
+assert.ok(nativeTabGuard,'native tab guard must return before changing routes');
+for(const flag of ['Recording','Exporting','ScanTask','Restoring'])assert.ok(nativeTabGuard.includes('__hnlStudio'+flag+'===true'),flag);
+assert.ok(app.includes("__hnlStudioRecording===true){alert('Hãy dừng quay và lưu video trước khi thoát camera.');return true;}"));
 assert.ok(cap.includes('else ctx.drawImage(layer,0,0)'));
 console.log('PASS TEST83: sparse alpha coverage/no overlap/full fallback, torch timeout, pause and camera-control wiring');
