@@ -4,7 +4,9 @@ import { MediaItem, WatermarkConfig } from '../../types/hnl';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 
 interface ExportScreenProps {
-  activeMedia: MediaItem;
+  activeMedia?: MediaItem;
+  onOpenLibrary: () => void;
+  onOpenCamera: () => void;
   allMedia: MediaItem[];
   watermarkConfig: WatermarkConfig;
   onOpenActionSheet: (items: MediaItem[]) => void;
@@ -12,14 +14,28 @@ interface ExportScreenProps {
 
 export const ExportScreen: React.FC<ExportScreenProps> = ({
   activeMedia,
+  onOpenLibrary,
+  onOpenCamera,
   allMedia,
   watermarkConfig,
   onOpenActionSheet,
 }) => {
+  if(!activeMedia)return <section data-hnl-screen="export-empty" className="px-4 py-3 space-y-4 max-w-3xl mx-auto">
+    <h1 className="text-base font-semibold">Xuất &amp; Bàn giao</h1>
+    <div className="rounded-2xl border border-white/10 bg-[#0D1626] p-4 space-y-3 text-center">
+      <FileArchive className="mx-auto w-10 h-10 text-[#E2B74B]"/>
+      <h2 className="text-sm font-semibold">Chưa có ảnh hoặc video để xuất</h2>
+      <p className="text-xs text-[#94A3B8]">Chụp hoặc chọn tệp từ thư viện để lưu, chia sẻ và sao lưu.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={onOpenCamera} className="min-h-11 rounded-lg bg-[#17253D] text-xs">Mở camera</button>
+        <button type="button" onClick={onOpenLibrary} className="min-h-11 rounded-lg bg-[#E2B74B] text-[#071121] text-xs font-semibold">Mở thư viện</button>
+      </div>
+    </div>
+  </section>;
   return (
-    <div className="px-4 py-3 space-y-4 max-w-3xl mx-auto">
+    <div data-hnl-screen="export" className="px-4 py-3 space-y-4 max-w-3xl mx-auto">
       <div>
-        <h1 className="text-[17px] font-semibold text-[#F8FAFC]">Xuất &amp; Bàn giao</h1>
+        <h1 className="text-base font-semibold text-[#F8FAFC]">Xuất &amp; Bàn giao</h1>
         <p className="text-[12px] text-[#94A3B8]">
           Kiểm tra ảnh/video trước khi lưu vào máy, chia sẻ hoặc sao lưu dữ liệu dự án.
         </p>

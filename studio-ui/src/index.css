@@ -157,3 +157,11 @@
   line-height: 1.4;
 }
 :is([data-hnl-document-scanner], [data-hnl-scan-camera]) option { font-size: inherit; }
+
+/* Workspace UI type scale, deliberately excluding the watermark/image preview pixels. */
+[data-hnl-screen] :is(button,select,input,textarea,summary) {
+  font-size: .75rem; line-height:1.4; font-family:inherit;
+}
+[data-hnl-screen] :is(button,select,input,textarea,summary):focus-visible {
+  outline:2px solid var(--hnl-gold); outline-offset:2px;
+}

@@ -626,7 +626,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   // Render Video Review Overlay (after stopping recording or reopening last video)
   if (showVideoReview && lastRecordedVideo) {
     return (
-      <div className="relative w-full h-full bg-[#04070E] text-[#F8FAFC] flex flex-col justify-between select-none overflow-hidden">
+      <div data-hnl-screen="video-review" className="relative w-full h-full bg-[#04070E] text-[#F8FAFC] flex flex-col justify-between select-none overflow-hidden">
         {/* Top bar */}
         <div
           className="flex items-center justify-between px-3 py-2.5 bg-[#060B14]/90 border-b border-white/10 z-20"
@@ -709,17 +709,17 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   }
 
   return (
-    <div
+    <div data-hnl-screen="camera"
       className={`relative w-full h-full bg-[#03060B] text-[#F8FAFC] flex ${
         isLandscapeViewport ? 'flex-row' : 'flex-col'
       } overflow-hidden select-none`}
     >
       {/* 1. SLIM TOP TOOLBAR (Portrait: top bar; Landscape: left slim rail) */}
-      <div
+      <div data-hnl-camera-toolbar="true"
         className={`z-30 bg-[#060B14]/88 backdrop-blur-md border-white/[0.08] shrink-0 flex ${
           isLandscapeViewport
             ? 'flex-col items-center justify-between w-14 py-3 border-r'
-            : 'flex-row items-center justify-between px-2.5 py-1.5 border-b'
+            : 'flex-row items-center justify-between px-1.5 min-[361px]:px-2.5 py-1.5 border-b'
         }`}
         style={
           isLandscapeViewport
@@ -798,7 +798,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               className={`min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-full transition text-[11px] font-mono-tabular font-semibold ${showPhotoQualityPopup?'bg-[#E2B74B] text-[#060B14]':'bg-white/[0.08] text-[#E2B74B] hover:bg-white/15'}`}
               aria-label="Tùy chỉnh chất lượng ảnh" title="Độ phân giải và chất lượng JPEG">
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              {!isLandscapeViewport && <span>{photoResolution}</span>}
+              {!isLandscapeViewport && <span className="hidden min-[361px]:inline">{photoResolution}</span>}
             </button>
           )}
           {mode === 'video' && (
@@ -815,7 +815,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               title="Độ phân giải, FPS và chất lượng"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              {!isLandscapeViewport && <span>{videoSettings.resolution}</span>}
+              {!isLandscapeViewport && <span className="hidden min-[361px]:inline">{videoSettings.resolution}</span>}
             </button>
           )}
         </div>
@@ -870,7 +870,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       {mode==='photo' && showPhotoQualityPopup && (
         <div className={`absolute z-40 w-[260px] max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl bg-[#0D1729]/95 backdrop-blur-xl border border-white/15 p-3.5 shadow-2xl space-y-3 ${isLandscapeViewport?'top-3 left-16':'top-14 right-3 max-h-[calc(100%-68px)]'}`}>
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#F8FAFC]">Chất lượng ảnh</span>
+            <span className="text-sm font-semibold text-[#F8FAFC]">Chất lượng ảnh</span>
             <button type="button" onClick={()=>setShowPhotoQualityPopup(false)} className="text-xs text-[#94A3B8] hover:text-white px-1.5 py-0.5">Xong</button>
           </div>
           <div className="space-y-1.5">
@@ -910,7 +910,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[#F8FAFC]">Chất lượng Video</span>
+            <span className="text-sm font-semibold text-[#F8FAFC]">Chất lượng Video</span>
             <button
               type="button"
               onClick={() => setShowVideoQualityPopup(false)}

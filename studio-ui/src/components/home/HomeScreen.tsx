@@ -51,26 +51,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     .slice(0,6).map(group=>WATERMARK_TEMPLATES.find(t=>t.id===group.templateIds[0]))
     .filter((tpl):tpl is (typeof WATERMARK_TEMPLATES)[number]=>!!tpl);
 
-  // Drag handle to resize preview height smoothly
+  const resizeDrag=useRef<{id:number;startY:number;startH:number}|null>(null);
+  // Drag handle uses pointer capture, not leaked window listeners.
   const handleResizeDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    const startH = previewHeightPx;
-
-    const onMove = (ev: PointerEvent) => {
-      const next = Math.min(480, Math.max(180, Math.round(startH + (ev.clientY - startY))));
-      setPreviewHeightPx(next);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    resizeDrag.current={id:e.pointerId,startY:e.clientY,startH:previewHeightPx};
   };
 
   return (
-    <div className="px-4 py-3 space-y-4 max-w-5xl mx-auto">
+    <div data-hnl-screen="home" className="px-4 py-3 space-y-4 max-w-5xl mx-auto">
       {/* Hidden local file picker */}
       <input
         ref={fileInputRef}
@@ -129,6 +118,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {/* Interactive drag bar to resize preview */}
           <div
             onPointerDown={handleResizeDragStart}
+            onPointerMove={e=>{const d=resizeDrag.current;if(d?.id===e.pointerId)setPreviewHeightPx(Math.min(480,Math.max(180,Math.round(d.startH+e.clientY-d.startY))));}}
+            onPointerUp={()=>{resizeDrag.current=null;}}
+            onPointerCancel={()=>{resizeDrag.current=null;}}
+            onLostPointerCapture={()=>{resizeDrag.current=null;}}
+            onKeyDown={e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();setPreviewHeightPx(v=>e.key==='Home'?180:e.key==='End'?480:Math.min(480,Math.max(180,v+(e.key==='ArrowUp'?20:-20))));}}
             role="slider"
             aria-label="Kéo để tăng giảm chiều cao khung xem trước"
             aria-valuemin={180}
@@ -155,7 +149,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <ImagePlus className="w-[18px] h-[18px]" />
             </span>
             <span className="min-w-0">
-              <span className="block text-[13.5px] font-semibold text-[#F8FAFC] truncate">
+              <span className="block text-xs font-semibold text-[#F8FAFC] truncate">
                 Chọn ảnh / video
               </span>
               <span className="block text-[11px] text-[#94A3B8] truncate">
@@ -173,7 +167,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <FolderOpen className="w-[18px] h-[18px]" />
             </span>
             <span className="min-w-0">
-              <span className="block text-[13.5px] font-semibold text-[#F8FAFC] truncate">
+              <span className="block text-xs font-semibold text-[#F8FAFC] truncate">
                 Thư viện HNL Mark
               </span>
               <span className="block text-[11px] text-[#94A3B8] font-mono-tabular truncate">
@@ -210,7 +204,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Sliders className="w-[18px] h-[18px]" />
             </span>
             <span className="min-w-0">
-              <span className="block text-[13.5px] font-semibold text-[#F8FAFC] truncate">
+              <span className="block text-xs font-semibold text-[#F8FAFC] truncate">
                 Chỉnh sửa ảnh
               </span>
               <span className="block text-[11px] text-[#94A3B8] truncate">

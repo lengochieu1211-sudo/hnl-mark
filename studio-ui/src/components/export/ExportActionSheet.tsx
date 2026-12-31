@@ -18,7 +18,7 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
  useEffect(()=>()=>exportAbort.current?.abort(),[]);
  useEffect(()=>{(window as any).__hnlStudioExporting=busy;return()=>{(window as any).__hnlStudioExporting=false};},[busy]);
  if(!isOpen)return null;
- const close=()=>{if(!busy){setMessage('');setError(false);onClose();}};
+ const close=()=>{if(!busy){setMessage('');setError(false);setAdvanced(false);onClose();}};
  const run=async(task:()=>Promise<void>,success:string)=>{
  if(busy)return;setBusy(true);setError(false);setMessage('Đang xử lý tệp thật…');
  try{await task();setMessage(success);}catch(e){setError(true);setMessage(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
@@ -74,32 +74,35 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
  await saveToDevice(zip,`HNLMark_Backup_${Date.now()}.zip`);
  },'Đã tạo ZIP bao gồm ảnh/video GỐC và dữ liệu chỉnh sửa.');
  return <div className="fixed inset-0 z-[410] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm" onClick={close}>
-  <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#0D1729] border border-white/15 p-4 pb-6 shadow-2xl"
+  <div role="dialog" aria-modal="true" aria-label="Lưu và chia sẻ" data-hnl-screen="export-sheet" className="w-full max-w-md max-h-[95dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-[#0D1729] border border-white/15 p-4 pb-6 shadow-2xl"
     onClick={e=>e.stopPropagation()} style={{paddingBottom:'max(20px,var(--hnl-safe-bottom))'}}>
    <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
-    <div><h2 className="text-[15px] font-bold">Lưu & Chia sẻ</h2><p className="text-[11px] text-[#94A3B8]">{targetItems.length} tệp · dữ liệu thật</p></div>
-    <button className="min-w-11 min-h-11 rounded-full hover:bg-white/10 grid place-items-center" onClick={close} aria-label="Đóng"><X size={19}/></button>
+    <div><h2 className="text-sm font-bold">Lưu & Chia sẻ</h2><p className="text-[11px] text-[#94A3B8]">{targetItems.length} tệp · dữ liệu thật</p></div>
+    <button className="min-w-11 min-h-11 rounded-full hover:bg-white/10 grid place-items-center" disabled={busy} onClick={close} aria-label="Đóng"><X size={19}/></button>
    </div>
    {message&&<p role="status" className={'mb-3 rounded-xl px-3 py-2 text-xs '+(error?'bg-red-900/30 text-red-200':'bg-[#183326] text-[#A7F3D0]')}>{message}</p>}
     <div className="space-y-2">
+     {targetItems.length>1?<><button type="button" disabled={busy} onClick={backup}
+       className="w-full min-h-11 flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-xs px-4 text-left disabled:opacity-40"><FolderArchive size={19}/>Sao lưu dự án ZIP ({targetItems.length})</button>
+       <p className="text-xs text-[#94A3B8]">Gói ZIP giữ ảnh/video gốc và dữ liệu chỉnh sửa. Lưu hoặc chia sẻ tệp có dấu từng tệp.</p></>:<>
      <button disabled={busy||targetItems.length!==1}
        onClick={()=>saveStamped(false)} className="w-full min-h-[52px] flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm px-4 text-left disabled:opacity-40"><Download size={19}/>Lưu ảnh / video có dấu vào máy</button>
      <button disabled={busy||targetItems.length!==1}
-       onClick={()=>saveStamped(true)} className="w-full min-h-[50px] flex gap-3 items-center rounded-xl bg-[#17253D] text-[#E2B74B] font-semibold text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>Chia sẻ ảnh / video có dấu</button>
+       onClick={()=>saveStamped(true)} className="w-full min-h-[50px] flex gap-3 items-center rounded-xl bg-[#17253D] text-[#E2B74B] font-semibold text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>Chia sẻ ảnh / video có dấu</button></>}
      {targetItems[0]?.kind==='video'&&!targetItems[0]?.isStamped&&<p className="text-xs text-[#94A3B8]">Video nhập từ máy sẽ được xuất lại với mẫu dấu đã chọn; bản gốc không thay đổi.</p>}
-     <button type="button" disabled={busy} aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}
-       className="w-full min-h-[40px] px-3 text-left rounded-xl border border-white/10 text-[#AEBBD0] text-xs">{advanced?'Ẩn tùy chọn nâng cao':'Tệp gốc và sao lưu · Tùy chọn nâng cao'}</button>
-     {advanced&&<div className="space-y-2">
+     {targetItems.length===1&&<button type="button" disabled={busy} aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}
+       className="w-full min-h-[40px] px-3 text-left rounded-xl border border-white/10 text-[#AEBBD0] text-xs">{advanced?'Ẩn tùy chọn nâng cao':'Tệp gốc và sao lưu · Tùy chọn nâng cao'}</button>}
+     {targetItems.length===1&&advanced&&<div className="space-y-2">
        <button disabled={busy||targetItems.length!==1} onClick={saveSelected} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><Download size={19}/>{targetItems[0]?.kind==='video'&&targetItems[0]?.isStamped&&!targetItems[0]?.stampedBlob?'Lưu bản ghi có dấu (không có video gốc không dấu)':'Lưu ảnh/video gốc'}</button>
        <button disabled={busy||targetItems.length!==1} onClick={share} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>{targetItems[0]?.kind==='video'&&targetItems[0]?.isStamped&&!targetItems[0]?.stampedBlob?'Chia sẻ bản ghi có dấu':'Chia sẻ tệp gốc'}</button>
-       <button disabled={busy||!targetItems.length} onClick={backup} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><FolderArchive size={19}/>Sao lưu dự án ZIP ({targetItems.length})</button>
+       {targetItems.length===1&&<button disabled={busy||!targetItems.length} onClick={backup} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><FolderArchive size={19}/>Sao lưu dự án ZIP ({targetItems.length})</button>}
      </div>}
 {onRestoreBackup&&<><input ref={picker} type="file" accept=".zip,application/zip" hidden onChange={e=>{const f=e.target.files?.[0];if(f)run(()=>onRestoreBackup(f),'Đã khôi phục dự án ZIP vào thư viện mới, không xóa dữ liệu cũ.');e.currentTarget.value='';}}/>
       <button disabled={busy} className="w-full min-h-[44px] flex gap-3 items-center px-4 text-sm text-[#94A3B8]" onClick={()=>picker.current?.click()}><Upload size={17}/>Khôi phục dự án ZIP</button></>}
    </div>
    <p className="pt-3 text-[11px] text-[#94A3B8]">Bản gốc được giữ riêng. Mọi mẫu dấu dùng chung bộ vẽ preview và xuất ảnh/video.</p>
    {busy&&<div className="flex items-center justify-between gap-3 mt-2">
-      <p className="text-xs text-[#E2B74B] flex items-center gap-2"><Loader2 size={16} className="animate-spin"/>Đang xử lý video…</p>
+      <p className="text-xs text-[#E2B74B] flex items-center gap-2"><Loader2 size={16} className="animate-spin"/>Đang xử lý tệp…</p>
       {exportAbort.current&&<button type="button" className="min-h-10 px-3 rounded-lg bg-red-900/40 text-red-200 text-xs" onClick={()=>{exportAbort.current?.abort();setMessage('Đang hủy xử lý, video gốc được giữ nguyên…');}}>Hủy xử lý</button>}
     </div>}
   </div>

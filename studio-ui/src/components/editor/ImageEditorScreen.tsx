@@ -158,19 +158,10 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
     onUpdateEdits(media.id, { ...DEFAULT_IMAGE_EDITS });
   };
 
+  const resizeDrag=useRef<{id:number;startY:number;startH:number}|null>(null);
   const handleResizeDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const startY = e.clientY;
-    const startH = previewHeightPx;
-    const onMove = (ev: PointerEvent) => {
-      setPreviewHeightPx(Math.min(500, Math.max(200, Math.round(startH + (ev.clientY - startY)))));
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    resizeDrag.current={id:e.pointerId,startY:e.clientY,startH:previewHeightPx};
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -212,12 +203,12 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
     :{width:imageSize.w,height:imageSize.h};
 
   return (
-    <div className="px-4 py-3 space-y-3.5 max-w-4xl mx-auto">
+    <div data-hnl-screen="editor" className="px-4 py-3 space-y-3.5 max-w-4xl mx-auto">
       {/* Top Toolbar: Title + Undo / Reset Original */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-[16px] font-semibold text-[#F8FAFC] truncate">Chỉnh sửa ảnh</h1>
-          <p className="text-[11.5px] text-[#94A3B8] truncate">
+          <p className="text-[11px] text-[#94A3B8] truncate">
             Giữ nguyên ảnh gốc · Kéo dấu trực tiếp hoặc chụm 2 ngón để zoom ({zoom.toFixed(1)}×)
           </p>
         </div>
@@ -307,6 +298,12 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
         {/* Drag handle to resize viewport height */}
         <div
           onPointerDown={handleResizeDrag}
+          onPointerMove={e=>{const d=resizeDrag.current;if(d?.id===e.pointerId)setPreviewHeightPx(Math.min(500,Math.max(200,Math.round(d.startH+e.clientY-d.startY))));}}
+          onPointerUp={()=>{resizeDrag.current=null;}}
+          onPointerCancel={()=>{resizeDrag.current=null;}}
+          onLostPointerCapture={()=>{resizeDrag.current=null;}}
+          role="slider" aria-label="Chiều cao khung chỉnh ảnh" aria-valuemin={200} aria-valuemax={500} aria-valuenow={previewHeightPx} tabIndex={0}
+          onKeyDown={e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();setPreviewHeightPx(v=>e.key==='Home'?200:e.key==='End'?500:Math.min(500,Math.max(200,v+(e.key==='ArrowUp'?20:-20))));}}
           className="h-7 bg-[#0E182B] hover:bg-[#15233D] flex items-center justify-center cursor-ns-resize touch-none border-t border-white/[0.06]"
           title="Kéo để thay đổi kích thước khung xem"
         >
@@ -315,11 +312,11 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
       </div>
 
       {/* Mode Tabs */}
-      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
+      <div className="grid grid-cols-3 items-stretch gap-2 border-b border-white/[0.08] pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('crop')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition ${
+          className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold transition ${
             activeTab === 'crop'
               ? 'bg-[#E2B74B] text-[#060B14]'
               : 'bg-[#111C30] text-[#94A3B8] hover:text-white'
@@ -330,7 +327,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('color')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition ${
+          className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold transition ${
             activeTab === 'color'
               ? 'bg-[#E2B74B] text-[#060B14]'
               : 'bg-[#111C30] text-[#94A3B8] hover:text-white'
@@ -339,9 +336,9 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
           Ánh sáng &amp; Màu sắc
         </button>
         <button type="button" onClick={()=>{setActiveTab('erase');setEraseRect(null);}}
-          disabled={media.kind!=='photo'} className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 ${
+          disabled={media.kind!=='photo'} className={`min-h-11 min-w-0 px-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-40 ${
             activeTab==='erase'?'bg-[#E2B74B] text-[#060B14]':'bg-[#111C30] text-[#94A3B8] hover:text-white'}`}>
-          <Eraser className="w-4 h-4"/> Xóa thông minh
+          <Eraser className="w-4 h-4 shrink-0"/> Xóa thông minh
         </button>
       </div>
 

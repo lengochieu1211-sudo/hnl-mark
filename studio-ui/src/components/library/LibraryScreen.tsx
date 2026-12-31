@@ -112,6 +112,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     });
   }, [items, searchQuery, sortMode, originFilter]);
 
+  const selectedItems=filteredItems.filter(it=>selectedIds.includes(it.id));
+  const exportTargets=multiSelect?selectedItems:filteredItems;
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -184,7 +186,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     libraryLoadError && items.length===0 ? 'error' : items.length===0 ? 'empty' : 'populated';
 
   return (
-    <div className="px-4 py-3 space-y-3 max-w-6xl mx-auto">
+    <div data-hnl-screen="library" className="px-4 py-3 space-y-3 max-w-6xl mx-auto">
       <input
         ref={restoreInputRef}
         type="file"
@@ -199,7 +201,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {/* Header + Menu */}
       <div className="flex items-center justify-between gap-2 relative">
         <div>
-          <h1 className="text-[17px] font-semibold text-[#F8FAFC]">Thư viện HNL Mark</h1>
+          <h1 className="text-base font-semibold text-[#F8FAFC]">Thư viện HNL Mark</h1>
           <p className="text-[12px] text-[#94A3B8] font-mono-tabular">
             {filteredItems.length} mục · {items.filter((i) => i.origin === 'saved-project').length} đã lưu dự án
           </p>
@@ -219,7 +221,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             }`}
           >
             <CheckSquare className="w-4 h-4" />
-            <span>{multiSelect ? `Đã chọn (${selectedIds.length})` : 'Chọn nhiều'}</span>
+            <span>{multiSelect ? `Đã chọn (${selectedItems.length})` : 'Chọn nhiều'}</span>
           </button>
 
           <button
@@ -233,21 +235,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
 
         {showActionsMenu && (
-          <div className="absolute right-0 top-12 z-30 w-56 rounded-2xl bg-[#111C30] border border-white/15 shadow-2xl py-1.5 text-[13px]">
+          <div className="absolute right-0 top-12 z-30 w-56 rounded-2xl bg-[#111C30] border border-white/15 shadow-2xl py-1.5 text-xs">
             <button
               type="button"
+              disabled={!exportTargets.length}
               onClick={() => {
                 setShowActionsMenu(false);
-                const targets =
-                  selectedIds.length > 0
-                    ? items.filter((it) => selectedIds.includes(it.id))
-                    : filteredItems;
-                onTriggerExportSheet(targets);
+                if(exportTargets.length)onTriggerExportSheet(exportTargets);
               }}
-              className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-left text-[#F8FAFC] hover:bg-white/[0.06]"
+              className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-left text-[#F8FAFC] hover:bg-white/[0.06] disabled:opacity-40"
             >
               <Share2 className="w-4 h-4 text-[#E2B74B]" />
-              <span>Lưu &amp; Chia sẻ ({selectedIds.length || filteredItems.length})</span>
+              <span>Lưu &amp; Chia sẻ ({exportTargets.length})</span>
             </button>
             <button
               type="button"
@@ -256,7 +255,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             ><Trash2 className="w-4 h-4 text-[#E2B74B]"/><span>Thùng rác / Khôi phục ({trashItems.length})</span></button>
             <button
               type="button"
-              onClick={handleBackupDownload}
+              disabled={!items.length} onClick={handleBackupDownload}
               className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-left text-[#F8FAFC] hover:bg-white/[0.06]"
             >
               <Download className="w-4 h-4 text-[#94A3B8]" />
@@ -304,9 +303,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {setSearchQuery(e.target.value);setSelectedIds([]);}}
             placeholder="Tìm theo tên, mã ảnh, địa điểm..."
-            className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#111C30] border border-white/[0.08] text-[13.5px] text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#E2B74B]"
+            className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#111C30] border border-white/[0.08] text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#E2B74B]"
           />
         </div>
 
@@ -317,7 +316,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               aria-label="Sắp xếp thư viện"
-              className="bg-transparent text-[13px] text-[#F8FAFC] focus:outline-none pr-1"
+              className="bg-transparent text-xs text-[#F8FAFC] focus:outline-none pr-1"
             >
               <option value="newest" className="bg-[#0B1424]">Mới nhất</option>
               <option value="oldest" className="bg-[#0B1424]">Cũ nhất</option>
@@ -362,7 +361,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <button
               key={f.id}
               type="button"
-              onClick={() => setOriginFilter(f.id as typeof originFilter)}
+              onClick={() => {setOriginFilter(f.id as typeof originFilter);setSelectedIds([]);}}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
                 originFilter === f.id
                   ? 'bg-[#17253D] text-[#E2B74B]'
@@ -383,25 +382,25 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       )}
 
       {/* Multi-select batch action bar */}
-      {multiSelect && selectedIds.length > 0 && (
+      {multiSelect && selectedItems.length > 0 && (
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#17253D] border border-[#E2B74B]/30">
           <span className="text-xs font-medium text-[#F8FAFC]">
-            Đã chọn {selectedIds.length} mục
+            Đã chọn {selectedItems.length} mục
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onTriggerExportSheet(items.filter((i) => selectedIds.includes(i.id)))}
+              onClick={() => onTriggerExportSheet(selectedItems)}
               className="min-h-[36px] px-3 rounded-lg bg-[#E2B74B] text-[#060B14] text-xs font-semibold flex items-center gap-1"
             >
               <Share2 className="w-3.5 h-3.5" />
-              Xuất ({selectedIds.length})
+              Xuất ({selectedItems.length})
             </button>
             <button
               type="button"
               onClick={() => {
-                if(!window.confirm(`Chuyển ${selectedIds.length} ảnh/video vào Thùng rác? Có thể khôi phục trong 7 ngày; hãy sao lưu ZIP nếu cần chuyển APK.`))return;
-                onDeleteItems(selectedIds);
+                if(!window.confirm(`Chuyển ${selectedItems.length} ảnh/video vào Thùng rác? Có thể khôi phục trong 7 ngày; hãy sao lưu ZIP nếu cần chuyển APK.`))return;
+                onDeleteItems(selectedItems.map(i=>i.id));
                 setSelectedIds([]);
               }}
               className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-xs font-medium flex items-center gap-1"
@@ -467,7 +466,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
       )}
 
-      {effectiveState === 'populated' && (
+      {effectiveState === 'populated' && !filteredItems.length && <div role="status" className="rounded-xl bg-[#0D1626] border border-white/10 p-4 text-center space-y-2"><p className="text-xs">Không có ảnh/video phù hợp bộ lọc.</p><button type="button" className="min-h-11 rounded-lg px-3 bg-[#17253D] text-[#E2B74B] text-xs" onClick={()=>{setSearchQuery('');setOriginFilter('all');setSelectedIds([]);}}>Xóa bộ lọc</button></div>}
+      {effectiveState === 'populated' && filteredItems.length>0 && (
         <div
           className={
             viewMode === 'grid'
@@ -485,6 +485,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               return (
                 <div
                   key={item.id}
+                  role="button" tabIndex={0} aria-label={`${multiSelect?'Chọn':'Mở'} ${item.title}`} aria-pressed={multiSelect?isSelected:undefined}
+                  onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();multiSelect?toggleSelect(item.id):openLightbox(item);}}}
                   onClick={() => (multiSelect ? toggleSelect(item.id) : openLightbox(item))}
                   className={`py-2.5 px-2 flex items-center gap-3 cursor-pointer rounded-xl transition hover:bg-white/[0.03] ${
                     isActive ? 'bg-[#111C30]' : ''
@@ -512,10 +514,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-medium text-[#F8FAFC] truncate">
+                    <div className="text-xs font-medium text-[#F8FAFC] truncate">
                       {item.title}
                     </div>
-                    <div className="text-[11.5px] text-[#94A3B8] truncate flex items-center gap-1.5 mt-0.5">
+                    <div className="text-[11px] text-[#94A3B8] truncate flex items-center gap-1.5 mt-0.5">
                       <span className="font-mono-tabular text-[#E2B74B]">{item.photoCode}</span>
                       <span>·</span>
                       <span className={item.origin === 'saved-project' ? 'text-emerald-400' : 'text-sky-400'}>
@@ -532,7 +534,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             return (
               <div
                 key={item.id}
-                onClick={() => (multiSelect ? toggleSelect(item.id) : openLightbox(item))}
+                role="button" tabIndex={0} aria-label={`${multiSelect?'Chọn':'Mở'} ${item.title}`} aria-pressed={multiSelect?isSelected:undefined}
+                  onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();multiSelect?toggleSelect(item.id):openLightbox(item);}}}
+                  onClick={() => (multiSelect ? toggleSelect(item.id) : openLightbox(item))}
                 className={`group rounded-2xl overflow-hidden bg-[#111C30] border transition cursor-pointer ${
                   isSelected || isActive
                     ? 'border-[#E2B74B]'
@@ -563,7 +567,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 </div>
 
                 <div className="p-2.5 space-y-1">
-                  <div className="text-[13px] font-medium text-[#F8FAFC] truncate">
+                  <div className="text-xs font-medium text-[#F8FAFC] truncate">
                     {item.title}
                   </div>
                   {/* Zero-Pill clean typographic metadata */}
@@ -583,7 +587,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
       {/* Lightbox Viewer & Inline Stamp Metadata Editor */}
       {lightboxItem && (
-        <div className="fixed inset-0 z-50 bg-[#04070E]/95 backdrop-blur-md flex flex-col">
+        <div role="dialog" aria-modal="true" aria-label="Xem ảnh/video" data-hnl-screen="media-viewer" className="fixed inset-0 z-50 bg-[#04070E]/95 backdrop-blur-md flex flex-col">
           <div
             className="flex items-center justify-between px-3 py-2.5 border-b border-white/10"
             style={{ paddingTop: 'max(10px, var(--hnl-safe-top))' }}
@@ -619,7 +623,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col lg:flex-row gap-4 items-center justify-center">
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col lg:flex-row gap-4 items-center justify-start lg:justify-center">
             <div className="relative w-full max-w-2xl aspect-[4/3] rounded-2xl overflow-hidden bg-black border border-white/10 shrink-0">
               {lightboxItem.kind==='video' ? <video key={lightboxItem.id} src={lightboxItem.url}
                 controls playsInline preload="metadata" className="w-full h-full object-contain"
@@ -641,7 +645,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="datetime-local"
                       value={draftDate}
                       onChange={(e) => setDraftDate(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-[13px] text-white"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-xs text-white"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -650,7 +654,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="text"
                       value={draftCode}
                       onChange={(e) => setDraftCode(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-[13px] text-white font-mono-tabular"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-xs text-white font-mono-tabular"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -659,7 +663,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="text"
                       value={draftLocation}
                       onChange={(e) => setDraftLocation(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-[13px] text-white"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-xs text-white"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -668,7 +672,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="text"
                       value={draftCoords}
                       onChange={(e) => setDraftCoords(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-[13px] text-white font-mono-tabular"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-xs text-white font-mono-tabular"
                     />
                   </label>
                   <label className="block space-y-1">
@@ -677,7 +681,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       type="text"
                       value={draftNote}
                       onChange={(e) => setDraftNote(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-[13px] text-white"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B1424] border border-white/10 text-xs text-white"
                     />
                   </label>
                 </div>

@@ -498,15 +498,15 @@ export default function App() {
   };
 
   const openExportSheet = (targets: MediaItem[]) => {
-    if(!targets.length&&!activeMedia){alert('Chưa có ảnh/video để xuất.');return;}
-    setExportTargetItems(targets.length > 0 ? targets : activeMedia?[activeMedia]:[]);
+    if(!targets.length){alert('Chưa chọn ảnh/video để xuất.');return;}
+    setExportTargetItems(targets);
     setExportSheetOpen(true);
   };
 
   const isFramedQaMode = activePreset.id !== 'fluid';
 
   const appShellContent = (
-    <div className="relative w-full h-full bg-[#060B14] text-[#F8FAFC] flex flex-col overflow-hidden">
+    <div data-hnl-app-shell="true" className="relative w-full h-full bg-[#060B14] text-[#F8FAFC] flex flex-col overflow-hidden">
       {/* Global web fallback picker: Android native picker is invoked from Library. */}
       <input id="hnl-studio-picker" type="file" accept="image/*,video/*" multiple hidden
         onChange={e=>{handlePickLocalMedia(e.currentTarget.files);e.currentTarget.value='';}} />
@@ -545,10 +545,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setRoute('home')}
+              aria-label="Trang chính HNL Mark"
               className="flex items-center gap-2.5 min-w-0 text-left"
             >
               <HnlLogoPlaceholder size="sm" variant="navy-gold" />
-              <span className="text-[15px] font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap truncate">
+              <span className="text-base font-bold tracking-tight text-[#F8FAFC] whitespace-nowrap truncate">
                 HNL Mark
               </span>
             </button>
@@ -645,12 +646,15 @@ export default function App() {
                 onChangeConfig={updateSelectedStampConfig}
                 onChangeCameraConfig={updateWatermarkConfig}
                 onUpdateEdits={handleUpdateEdits}
+                onOpenLibrary={()=>setRoute('library')}
               />
             )}
 
-            {route === 'export' && activeMedia && (
+            {route === 'export' && (
               <ExportScreen
                 activeMedia={activeMedia}
+                onOpenLibrary={()=>setRoute('library')}
+                onOpenCamera={()=>setRoute('camera')}
                 allMedia={mediaItems}
                 watermarkConfig={watermarkConfig}
                 onOpenActionSheet={openExportSheet}
@@ -695,6 +699,7 @@ export default function App() {
               return (
                 <button
                   key={tab.id}
+                  aria-current={isActive?'page':undefined}
                   type="button"
                   onClick={() => {
                     if (tab.id === 'stamps') setStampsSubTab('templates');
