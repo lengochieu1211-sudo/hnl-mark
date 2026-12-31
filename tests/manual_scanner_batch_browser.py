@@ -3,6 +3,7 @@ import base64, hashlib, os, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from scanner_orientation_fixtures import make_fixtures
+from scanner_typography_assertions import assert_scan_typography
 
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
 FIX=OUT/'batch-fixtures';make_fixtures(FIX)
@@ -46,6 +47,9 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Thư viện',exact=True).click()
     page.get_by_role('button',name='Quét tài liệu / CCCD').click()
     page.get_by_role('button',name='Batch A',exact=True).click()
+    assert_scan_typography(page,'[data-hnl-document-scanner]','gallery initial')
+    page.get_by_role('button',name='Chụp quét',exact=True).scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT/'typography-gallery.png'))
     page.get_by_text('Xử lý ảnh hàng loạt',exact=True).click()
     panel=page.locator('[data-hnl-scan-batch="true"]')
     scope=panel.get_by_label('Phạm vi xử lý ảnh')
@@ -59,6 +63,7 @@ with sync_playwright() as pw:
             rect=panel.get_by_label(label,exact=True).bounding_box()
             assert rect and rect['height']>=44 and rect['x']>=0 and rect['x']+rect['width']<=width+1, (width,label,rect)
         assert panel.get_by_label('Áp dụng cả chỉnh màu',exact=False).is_visible()
+        assert_scan_typography(page,'[data-hnl-document-scanner]',f'batch {width}px')
         page.screenshot(path=str(OUT/f'batch-layout-{width}.png'))
     page.set_viewport_size({'width':390,'height':844})
     panel.get_by_role('button',name='Xử lý ảnh hàng loạt',exact=False).click()
@@ -71,6 +76,12 @@ with sync_playwright() as pw:
     print('PASS batch layout 320/393/844/1280, touch targets, jump and collapse',flush=True)
     # Current scope: one page, only one JPEG/setting changes, drawing settings remain.
     page.get_by_alt_text('side',exact=True).click()
+    editor=page.locator('[data-hnl-scan-corners="true"]')
+    editor.wait_for()
+    editor.locator('details').evaluate_all("(nodes)=>nodes.forEach(n=>n.open=true)")
+    assert_scan_typography(page,'[data-hnl-document-scanner]','full edit panels')
+    editor.scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT/'typography-editor.png'))
     scope.select_option('current')
     panel.get_by_label('Bộ lọc chất lượng hàng loạt').select_option('detail')
     panel.get_by_role('button',name='Áp dụng chất lượng 1 ảnh').click()
@@ -174,6 +185,7 @@ with sync_playwright() as pw:
         page.wait_for_timeout(300)
         preview=camera.locator('.hnl-scan-cam-preview').bounding_box()
         shutter=camera.get_by_role('button',name='Chụp trang tài liệu').bounding_box()
+        assert_scan_typography(page,'[data-hnl-scan-camera]',f'camera {width}px')
         assert preview and preview['height']>=140 and preview['width']>=150,(width,preview)
         assert shutter and shutter['y']>=0 and shutter['y']+shutter['height']<=height+1,(width,shutter)
         page.screenshot(path=str(OUT/f'scanner-camera-layout-{width}.png'))

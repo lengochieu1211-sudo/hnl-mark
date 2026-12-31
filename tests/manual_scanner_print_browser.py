@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
+from scanner_typography_assertions import assert_scan_typography
 from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
 import fitz
 
@@ -142,6 +143,14 @@ with sync_playwright() as pw:
     page.get_by_text("Tinh chỉnh bản in",exact=True).scroll_into_view_if_needed()
     page.screenshot(path=str(OUT/"mobile-custom-controls.png"))
     page.get_by_text("In CCCD đúng kích thước (một hoặc nhiều người)",exact=True).click()
+    cccd=page.locator('[data-hnl-id-print-layout="true"]')
+    cccd.wait_for()
+    cccd.locator('details').evaluate_all("(nodes)=>nodes.forEach(n=>n.open=true)")
+    cccd.get_by_text("Tùy chỉnh 4 lề riêng",exact=True).click()
+    assert_scan_typography(page,'[data-hnl-document-scanner]','CCCD print expanded')
+    cccd.scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT/'typography-cccd.png'))
+    cccd.get_by_text("Tùy chỉnh 4 lề riêng",exact=True).click()
     with page.expect_download(timeout=60000) as event:
         page.get_by_role("button",name="Xuất PDF",exact=True).click()
     event.value.save_as(OUT/"synthetic-ui-custom.pdf")

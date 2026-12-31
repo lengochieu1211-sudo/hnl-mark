@@ -9,11 +9,11 @@ assert_build_identity()
 base=re.search(r"applicationId\s+'([^']+)'",g).group(1)
 debug=re.search(r"applicationIdSuffix\s+'([^']+)'",g).group(1)
 assert base=='vn.hnl.xaydung.hnlmark'
-assert debug=='.trial2589'
+assert debug=='.trial2590'
 assert base+debug not in [base,base+'.trial2584',base+'.trial2585',base+'.trial2586',base+'.trial2587']
 assert re.search(r"versionCode\s+2548\b",g)
 assert re.search(r"versionName\s+'2\.5\.47'",g)
-assert "resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 89'" in g
+assert "resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 90'" in g
 assert "resValue 'string', 'hnlmark_application_name', 'HNL Mark'" in g
 assert 'applicationIdSuffix' not in g.split('release {',1)[1].split('compileOptions',1)[0]
 manifest=(r/'android/app/src/main/AndroidManifest.xml').read_text()
@@ -23,4 +23,4 @@ assert 'getPackageName()+".fileprovider"' in native
 apk_ci=(r/'.github/workflows/android-apk.yml').read_text()
 assert 'aapt" dump badging' in apk_ci and 'apksigner" verify --verbose --print-certs' in apk_ci
 assert 'APK_IDENTITY.txt' in apk_ci and '$EXPECTED.fileprovider' in apk_ci
-print('PASS TEST89 source isolation: independent TEST package and label, unchanged PROD package/version.')
+print('PASS TEST90 source isolation: independent TEST package and label, unchanged PROD package/version.')

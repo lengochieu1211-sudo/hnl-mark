@@ -1091,7 +1091,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
  return <section className="mx-auto max-w-6xl px-3 sm:px-5 py-4 pb-8 space-y-4" data-hnl-document-scanner="true">
    <header className="flex items-center gap-2 justify-between">
      <div className="flex items-center gap-2 min-w-0"><button onClick={onBack} className="min-w-10 min-h-10 rounded-lg bg-[#17253D] grid place-items-center" aria-label="Quay lại Thư viện"><ArrowLeft size={19}/></button>
-       <div className="min-w-0"><h1 className="font-bold text-[17px] flex items-center gap-2"><ScanLine size={20} className="text-[#E2B74B]"/>Quét tài liệu</h1><p className="text-xs text-[#94A3B8]">Offline · Giữ ảnh gốc</p></div></div>
+       <div className="min-w-0"><h1 className="font-bold text-base leading-6 flex items-center gap-2"><ScanLine size={20} className="text-[#E2B74B]"/>Quét tài liệu</h1><p className="text-xs text-[#94A3B8]">Offline · Giữ ảnh gốc</p></div></div>
      <span className="shrink-0 text-xs text-[#E2B74B]">{pages.length} trang</span>
    </header>
    {scanCameraOpen&&createPortal(
@@ -1156,8 +1156,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
         <span aria-live="off" className={`absolute z-[4] left-3 bottom-3 max-w-[calc(100%-24px)] rounded-lg px-2 py-1 text-xs pointer-events-none ${(scanAutoEnabled?(scanAutoStatus==='ready'||scanAutoStatus==='next'):scanLiveStatus==='tracking')?'bg-emerald-900/85 text-emerald-100':'bg-black/65 text-amber-100'}`}>
           {scanAutoEnabled?AUTO_SCAN_LABELS[scanAutoStatus]:scanLiveStatus==='tracking'?'Đã phát hiện 4 góc · kiểm tra mép trước khi chụp':scanLiveStatus==='unavailable'?'Chưa quét mép trực tiếp được · vẫn chụp thủ công':'Đưa đủ bốn cạnh giấy vào khung để nhận diện'}
         </span>
-        {!scanCameraReady&&!scanCameraError&&<span className="absolute text-sm text-white bg-black/70 rounded-lg px-3 py-2">Đang mở camera…</span>}
-        {scanCameraError&&<div role="alert" className="absolute inset-x-3 bottom-3 rounded-xl bg-[#531A21]/95 p-3 text-sm">
+        {!scanCameraReady&&!scanCameraError&&<span className="absolute text-xs text-white bg-black/70 rounded-lg px-3 py-2">Đang mở camera…</span>}
+        {scanCameraError&&<div role="alert" className="absolute inset-x-3 bottom-3 rounded-xl bg-[#531A21]/95 p-3 text-xs">
           <p>{scanCameraError}</p>
           <button type="button" className="mt-2 min-h-9 rounded-lg bg-white/15 px-3" disabled={scanPendingCount>0} onClick={()=>{if(scanPendingFrames.current.length||scanSavingRef.current)return;toggleScannerAuto(false);scanCameraOpenRef.current=false;setScanCameraOpen(false);cameraInput.current?.click();}}>Dùng camera hệ thống (dự phòng)</button>
         </div>}
@@ -1182,8 +1182,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    <div className="grid grid-cols-2 gap-2">
      <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={e=>{void importFiles(e.target.files);e.currentTarget.value='';}} />
      <input ref={importInput} type="file" accept="image/*" multiple hidden onChange={e=>{void importFiles(e.target.files);e.currentTarget.value='';}} />
-     <button disabled={working} onClick={startScanCamera} className="min-h-11 flex items-center justify-center gap-2 bg-[#E2B74B] text-[#071121] font-semibold rounded-xl disabled:opacity-50"><Camera size={18}/>Chụp quét</button>
-     <button disabled={working} onClick={()=>importInput.current?.click()} className="min-h-11 flex items-center justify-center gap-2 bg-[#17253D] text-white rounded-xl disabled:opacity-50"><ImagePlus size={18}/>Chọn nhiều ảnh</button>
+     <button disabled={working} onClick={startScanCamera} className="hnl-scan-action hnl-scan-primary rounded-xl disabled:opacity-50"><Camera size={18}/>Chụp quét</button>
+     <button disabled={working} onClick={()=>importInput.current?.click()} className="hnl-scan-action hnl-scan-secondary rounded-xl disabled:opacity-50"><ImagePlus size={18}/>Chọn nhiều ảnh</button>
    </div>
    <label className="hnl-scan-toggle rounded-xl border border-white/10 bg-[#0D1729] px-3"><input type="checkbox" aria-label="Tự xoay theo chữ" checked={scanTextAuto}
     onChange={e=>setTextAuto(e.target.checked)} className="accent-[#E2B74B]"/>Tự xoay theo chữ khi quét</label>
@@ -1421,7 +1421,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
        </select></label>
      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2" aria-label="Bộ lọc ảnh scan">{FILTERS.map(f=><button key={f.id} disabled={working} aria-pressed={filterDraft===f.id} onClick={()=>{if(editingId)scanDirtyDrafts.current.add(editingId);setFilterDraft(f.id);if(f.id==='detail'||isScanPrintMode(f.id)){setScanSharpnessDraft('auto');setScanSharpnessLevelDraft(Math.max(65,scanSharpnessLevelDraft));}setShowResult(true);}} className={`px-2 min-h-11 rounded-lg text-xs border disabled:opacity-40 ${filterDraft===f.id?'border-[#E2B74B] text-[#E2B74B] bg-[#E2B74B]/10':'border-white/10 bg-[#14223A]'}`}>{f.name}</button>)}</div>
      {isScanPrintMode(filterDraft)&&<p className="text-[11px] text-[#AEBBD0]">Bản in có thể giảm họa tiết nhạt. Với giấy tờ bảo an, ưu tiên Màu gốc hoặc Nét chữ giữ màu; kiểm tra chữ và QR trước khi lưu.</p>}
-     <button disabled={working||!validCorners(cornerDraft)||!!(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))} onClick={()=>void applyEdit()} className="min-h-11 w-full rounded-xl bg-[#E2B74B] text-[#071121] font-semibold flex items-center justify-center gap-2 disabled:opacity-40"><Save size={18}/>Làm phẳng & lưu bản scan</button>
+     <button disabled={working||!validCorners(cornerDraft)||!!(scanWarpDraft&&!validScanWarp(cornerDraft,scanWarpDraft))} onClick={()=>void applyEdit()} className="hnl-scan-action hnl-scan-primary w-full rounded-xl disabled:opacity-40"><Save size={18}/>Làm phẳng & lưu bản scan</button>
    </div>}
    <div className="rounded-2xl bg-[#0D1729] border border-white/10 p-3 space-y-3">
      <h2 className="text-sm font-semibold flex items-center gap-2"><FileText size={18} className="text-[#E2B74B]"/>Xuất PDF / ảnh · {chosen.length} trang chọn</h2>
@@ -1464,8 +1464,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
        </div>}
        <ScanPrintControls profile={printProfile} onChange={setPrintProfile} disabled={working}/>
      </div>}
-     <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length||!!idPrintError} onClick={()=>void exportSelected('pdf')} className="min-h-11 rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
-       <button disabled={working||!chosen.length} onClick={()=>void exportSelected('images')} className="min-h-11 rounded-xl bg-[#17253D] border border-white/10 text-white text-sm flex items-center justify-center gap-2 disabled:opacity-40"><FileImage size={18}/>Lưu ảnh / ZIP</button></div>
+     <div className="grid grid-cols-2 gap-2"><button disabled={working||!chosen.length||!!idPrintError} onClick={()=>void exportSelected('pdf')} className="hnl-scan-action hnl-scan-primary rounded-xl disabled:opacity-40"><FileText size={18}/>Xuất PDF</button>
+       <button disabled={working||!chosen.length} onClick={()=>void exportSelected('images')} className="hnl-scan-action hnl-scan-secondary rounded-xl disabled:opacity-40"><FileImage size={18}/>Lưu ảnh / ZIP</button></div>
    </div>
    <div className="rounded-2xl bg-[#0D1729] border border-white/10 p-3 space-y-3">
      <h2 className="text-sm font-semibold flex gap-2 items-center"><Folder size={18} className="text-[#E2B74B]"/>An toàn và sao lưu</h2>

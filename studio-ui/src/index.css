@@ -100,7 +100,7 @@
 .hnl-scan-action {
   min-height: var(--hnl-touch-min); padding: 6px 10px; display: flex; align-items: center;
   justify-content: center; gap: 8px; border-radius: var(--hnl-radius-sm);
-  font-size: 12px; font-weight: 600; text-align: center;
+  font-size: var(--hnl-scan-font-body, .75rem); font-weight: 600; text-align: center;
 }
 .hnl-scan-action svg { flex-shrink: 0; }
 .hnl-scan-primary { background: var(--hnl-gold); color: var(--hnl-bg-obsidian); }
@@ -108,12 +108,12 @@
 .hnl-scan-action:disabled, .hnl-scan-field:disabled { opacity: .4; }
 .hnl-scan-toggle {
   display: flex; align-items: center; gap: 10px; min-height: var(--hnl-touch-min);
-  font-size: 12px; color: var(--hnl-text-primary); cursor: pointer;
+  font-size: var(--hnl-scan-font-body, .75rem); color: var(--hnl-text-primary); cursor: pointer;
 }
 .hnl-scan-toggle input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--hnl-gold); }
 .hnl-scan-range {
   display: grid; grid-template-columns: minmax(0,1fr) auto;
-  gap: 2px 8px; align-items: center; font-size: 12px;
+  gap: 2px 8px; align-items: center; font-size: var(--hnl-scan-font-body, .75rem);
 }
 .hnl-scan-range output { color: var(--hnl-gold); font-variant-numeric: tabular-nums; }
 .hnl-scan-range input { grid-column: 1 / -1; width: 100%; height: 30px; min-width: 0; accent-color: var(--hnl-gold); }
@@ -140,3 +140,20 @@
   .hnl-scan-cam-footer > div { gap: 6px; }
   .hnl-scan-cam-footer > div > span { min-width: 0; }
 }
+
+/* Typography contract for Smart Scan only, including the camera rendered in a portal.
+   Unlayered scoped rule wins over the global 13.5px native-control fallback.
+   Do not apply to PDF contents, image pixels, or the rest of HNL Mark. */
+:is([data-hnl-document-scanner], [data-hnl-scan-camera]) {
+  --hnl-scan-font-body: .75rem;
+  font-size: var(--hnl-scan-font-body);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+:is([data-hnl-document-scanner], [data-hnl-scan-camera]) :is(button, select, input, textarea, summary) {
+  font-family: inherit;
+  font-size: var(--hnl-scan-font-body);
+  line-height: 1.4;
+}
+:is([data-hnl-document-scanner], [data-hnl-scan-camera]) option { font-size: inherit; }
