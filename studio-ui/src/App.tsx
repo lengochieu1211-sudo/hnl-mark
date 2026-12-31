@@ -581,7 +581,7 @@ export default function App() {
                 .catch(err=>alert('Lỗi khôi phục ZIP: '+String(err)));e.currentTarget.value='';}}/>
             <button type="button" onClick={()=>restoreInput.current?.click()}
               className="min-h-9 px-3 rounded-xl bg-[#17253D] text-[#E2B74B] text-xs font-semibold">Khôi phục ZIP chứa ảnh gốc</button>
-            <span className="text-[11px] text-[#94A3B8]">Không ghi đè thư viện cũ. Thư viện TEST được lưu riêng để bảo vệ dữ liệu.</span>
+            <span className="text-[11px] text-[#94A3B8]">Khôi phục không ghi đè ảnh/video đã lưu.</span>
           </div>}
           <main className="flex-1 min-h-0 overflow-y-auto hnl-scroll pb-4">
             {route === 'scanner' && <DocumentScannerScreen onBack={()=>setRoute('library')} />}
