@@ -1,3 +1,4 @@
+import {DisclosureChevron} from '../common/DisclosureHeader';
 import {mediaStampCode} from '../../services/timemarkSerial';
 import React,{useEffect,useRef,useState} from 'react';
 import {Download,Share2,Files,FolderArchive,CheckCircle2,AlertCircle,Loader2,X,Upload} from 'lucide-react';
@@ -90,8 +91,8 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
      <button disabled={busy||targetItems.length!==1}
        onClick={()=>saveStamped(true)} className="w-full min-h-[50px] flex gap-3 items-center rounded-xl bg-[#17253D] text-[#E2B74B] font-semibold text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>Chia sẻ ảnh / video có dấu</button></>}
      {targetItems[0]?.kind==='video'&&!targetItems[0]?.isStamped&&<p className="text-xs text-[#94A3B8]">Video nhập từ máy sẽ được xuất lại với mẫu dấu đã chọn; bản gốc không thay đổi.</p>}
-     {targetItems.length===1&&<button type="button" disabled={busy} aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}
-       className="w-full min-h-[40px] px-3 text-left rounded-xl border border-white/10 text-[#AEBBD0] text-xs">{advanced?'Ẩn tùy chọn nâng cao':'Tệp gốc và sao lưu · Tùy chọn nâng cao'}</button>}
+     {targetItems.length===1&&<button type="button" disabled={busy} aria-expanded={advanced} data-hnl-disclosure-trigger="true" onClick={()=>setAdvanced(v=>!v)}
+       className="hnl-disclosure-trigger px-3 rounded-xl border border-white/10 text-[#F8FAFC] text-xs"><span className="hnl-disclosure-title">Tệp gốc và sao lưu · Tùy chọn nâng cao</span><DisclosureChevron/></button>}
      {targetItems.length===1&&advanced&&<div className="space-y-2">
        <button disabled={busy||targetItems.length!==1} onClick={saveSelected} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><Download size={19}/>{targetItems[0]?.kind==='video'&&targetItems[0]?.isStamped&&!targetItems[0]?.stampedBlob?'Lưu bản ghi có dấu (không có video gốc không dấu)':'Lưu ảnh/video gốc'}</button>
        <button disabled={busy||targetItems.length!==1} onClick={share} className="w-full min-h-[44px] flex gap-3 items-center rounded-xl bg-[#17253D] text-white text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>{targetItems[0]?.kind==='video'&&targetItems[0]?.isStamped&&!targetItems[0]?.stampedBlob?'Chia sẻ bản ghi có dấu':'Chia sẻ tệp gốc'}</button>

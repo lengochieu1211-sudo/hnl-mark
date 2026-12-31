@@ -3,6 +3,7 @@ import hashlib,json,os,re,sys,zipfile
 from pathlib import Path
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright
+from disclosure_ui_assertions import assert_disclosure,toggle_disclosure
 
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
 URL=os.environ.get('HNL_TEST_URL','http://127.0.0.1:4173/')
@@ -105,8 +106,15 @@ with sync_playwright() as pw:
     slider.press('ArrowUp')
     assert int(slider.get_attribute('aria-valuenow'))==min(500,old+20)
     snap('all-12-editor-crop',page.get_by_role('button',name='Cắt & Xoay khung',exact=True))
+    ratio=editor.get_by_role('button',name='Tỷ lệ khung cắt',exact=True)
+    toggle_disclosure(ratio)
     page.get_by_role('button',name='Ánh sáng & Màu sắc',exact=True).click()
     snap('all-13-editor-color',page.get_by_role('button',name='Ánh sáng & Màu sắc',exact=True))
+    hd=editor.locator('summary').filter(has_text='Làm đẹp & HD')
+    toggle_disclosure(hd)
+    hd.click();assert_disclosure(hd,True)
+    snap('all-34-editor-hd',hd)
+    hd.click();assert_disclosure(hd,False)
     page.get_by_role('button',name='Xóa thông minh',exact=True).click()
     snap('all-14-editor-erase',page.get_by_role('button',name='Xóa thông minh',exact=True))
     page.get_by_role('button',name=re.compile(r'^\d+ Kiểu dấu')).click()
@@ -117,8 +125,14 @@ with sync_playwright() as pw:
         part=page.get_by_role('button',name=re.compile(rf'^{n}\. '))
         if part.count()==1:
             if part.get_attribute('aria-expanded')!='true':part.click()
+            assert_disclosure(part,True)
             snap(f'all-16-stamp-{n:02}',part)
             controls('[data-hnl-screen="stamps"]',f'stamp {n}')
+    info=page.locator('summary').filter(has_text='Thông tin ứng dụng')
+    toggle_disclosure(info)
+    info.click();assert_disclosure(info,True)
+    snap('all-35-app-info',info)
+    info.click()
     page.get_by_role('button',name='Trang chính HNL Mark',exact=True).click()
     home=page.locator('[data-hnl-screen="home"]')
     home.wait_for();controls('[data-hnl-screen="home"]','home')
@@ -126,7 +140,17 @@ with sync_playwright() as pw:
     old=int(slider.get_attribute('aria-valuenow'));slider.press('ArrowUp')
     assert int(slider.get_attribute('aria-valuenow'))==min(480,old+20)
     snap('all-17-home')
-    page.get_by_role('button',name=re.compile('Chọn nhanh mẫu dấu thời gian')).click()
+    for w,h in ((320,640),(393,852)):
+        page.set_viewport_size({'width':w,'height':h})
+        cards=home.get_by_role('region',name='Thao tác chính').get_by_role('button')
+        assert cards.count()==4
+        metrics=cards.evaluate_all("""buttons=>buttons.map(b=>{const r=b.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,clipped:[...b.querySelectorAll('span.block')].some(x=>x.scrollWidth>x.clientWidth+1)}})""")
+        assert all(not m['clipped'] for m in metrics),(w,metrics)
+        assert abs(metrics[0]['h']-metrics[2]['h'])<1 and abs(metrics[1]['h']-metrics[3]['h'])<1,metrics
+        if w==320:snap('all-36-home-320',home.get_by_role('region',name='Thao tác chính'))
+    quick=page.get_by_role('button',name=re.compile('Chọn nhanh mẫu dấu thời gian'))
+    toggle_disclosure(quick)
+    quick.click();assert_disclosure(quick,True)
     snap('all-18-home-quick-stamps',page.get_by_role('button',name=re.compile('Chọn nhanh mẫu dấu thời gian')))
     nav('Xuất').click()
     page.get_by_role('heading',name='Xuất & Bàn giao').wait_for()
@@ -134,7 +158,9 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='Lưu / Chia sẻ',exact=True).click()
     sheet.wait_for();controls('[data-hnl-screen="export-sheet"]','single export')
     snap('all-20-export-single')
-    sheet.get_by_role('button',name='Tệp gốc và sao lưu · Tùy chọn nâng cao',exact=True).click()
+    advanced=sheet.get_by_role('button',name='Tệp gốc và sao lưu · Tùy chọn nâng cao',exact=True)
+    toggle_disclosure(advanced)
+    advanced.click();assert_disclosure(advanced,True)
     page.set_viewport_size({'width':320,'height':640})
     snap('all-21-export-advanced-320')
     page.set_viewport_size({'width':844,'height':390})

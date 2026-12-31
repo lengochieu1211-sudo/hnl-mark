@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 from scanner_typography_assertions import assert_scan_typography
+from disclosure_ui_assertions import assert_disclosure,toggle_disclosure
 from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
 import fitz
 
@@ -121,7 +122,9 @@ with sync_playwright() as pw:
     page.get_by_alt_text("Xem thử bản scan đã lưu").wait_for()
     page.get_by_role("button",name="Bản in",exact=True).click()
     page.get_by_role("combobox",name="Trang xem thử").select_option("synthetic-print-2")
-    page.get_by_text("Tinh chỉnh bản in",exact=True).click()
+    tuning=page.locator("summary").filter(has_text="Tinh chỉnh bản in")
+    toggle_disclosure(tuning)
+    tuning.click();assert_disclosure(tuning,True)
     def set_range(label,value):
         control=page.get_by_role("slider",name=label,exact=True)
         current=int(control.input_value())
@@ -145,7 +148,9 @@ with sync_playwright() as pw:
     page.get_by_text("In CCCD đúng kích thước (một hoặc nhiều người)",exact=True).click()
     cccd=page.locator('[data-hnl-id-print-layout="true"]')
     cccd.wait_for()
-    cccd.locator('details').evaluate_all("(nodes)=>nodes.forEach(n=>n.open=true)")
+    margins=cccd.locator('summary').filter(has_text='Khoảng cách và lề riêng')
+    toggle_disclosure(margins)
+    margins.click();assert_disclosure(margins,True)
     cccd.get_by_text("Tùy chỉnh 4 lề riêng",exact=True).click()
     assert_scan_typography(page,'[data-hnl-document-scanner]','CCCD print expanded')
     cccd.scroll_into_view_if_needed()

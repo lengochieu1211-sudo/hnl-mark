@@ -4,6 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from scanner_orientation_fixtures import make_fixtures
 from scanner_typography_assertions import assert_scan_typography
+from disclosure_ui_assertions import assert_disclosure,toggle_disclosure
 
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
 FIX=OUT/'batch-fixtures';make_fixtures(FIX)
@@ -50,7 +51,9 @@ with sync_playwright() as pw:
     assert_scan_typography(page,'[data-hnl-document-scanner]','gallery initial')
     page.get_by_role('button',name='Chụp quét',exact=True).scroll_into_view_if_needed()
     page.screenshot(path=str(OUT/'typography-gallery.png'))
-    page.get_by_text('Xử lý ảnh hàng loạt',exact=True).click()
+    batch_header=page.locator('[data-hnl-scan-batch="true"]').get_by_role('button',name='Xử lý ảnh hàng loạt',exact=False)
+    toggle_disclosure(batch_header)
+    batch_header.click();assert_disclosure(batch_header,True)
     panel=page.locator('[data-hnl-scan-batch="true"]')
     scope=panel.get_by_label('Phạm vi xử lý ảnh')
     # Real responsive UI: no hidden fields, scope counts and minimum touch height.
@@ -78,6 +81,16 @@ with sync_playwright() as pw:
     page.get_by_alt_text('side',exact=True).click()
     editor=page.locator('[data-hnl-scan-corners="true"]')
     editor.wait_for()
+    for label in ('Nắn giấy bị gấp','Tách nhiều giấy tờ','Xoay / lật ảnh'):
+        summary=editor.locator('summary').filter(has_text=label)
+        toggle_disclosure(summary)
+    # Nested help must remain closed while parent opens.
+    fold=editor.locator('[data-hnl-scan-fold-section] > summary')
+    fold.click();assert_disclosure(fold,True)
+    nested=editor.locator('[data-hnl-scan-fold-section] details > summary')
+    toggle_disclosure(nested)
+    assert_disclosure(fold,True)
+    page.screenshot(path=str(OUT/'disclosure-scan-nested.png'))
     editor.locator('details').evaluate_all("(nodes)=>nodes.forEach(n=>n.open=true)")
     assert_scan_typography(page,'[data-hnl-document-scanner]','full edit panels')
     editor.scroll_into_view_if_needed()

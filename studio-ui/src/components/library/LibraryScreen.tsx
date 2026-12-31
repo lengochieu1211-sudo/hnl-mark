@@ -229,6 +229,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             onClick={() => setShowActionsMenu((s) => !s)}
             className="min-w-[44px] min-h-[44px] rounded-xl bg-[#111C30] border border-white/[0.08] text-[#F8FAFC] hover:bg-[#17253D] flex items-center justify-center"
             aria-label="Menu lưu, chia sẻ và sao lưu"
+            aria-expanded={showActionsMenu}
           >
             <MoreVertical className="w-4 h-4" />
           </button>
@@ -612,6 +613,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <button
               type="button"
               onClick={() => setEditingMetadata((e) => !e)}
+              aria-expanded={editingMetadata}
               className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 ${
                 editingMetadata
                   ? 'bg-[#E2B74B] text-[#060B14]'

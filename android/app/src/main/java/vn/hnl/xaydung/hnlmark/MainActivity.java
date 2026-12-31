@@ -83,6 +83,9 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private LinearLayout chromeTabs;
     private WebView web;
+    private volatile NativeWideCamera nativeWide;
+    private volatile boolean cameraForeground=false;
+    private synchronized NativeWideCamera wideCamera(){if(nativeWide==null)nativeWide=new NativeWideCamera(this);return nativeWide;}
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private ValueCallback<Uri[]> fileCallback;
@@ -751,12 +754,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        cameraForeground=true;
         if(cameraOrientationListener!=null && cameraOrientationListener.canDetectOrientation())cameraOrientationListener.enable();
         if (web != null) web.onResume();
         publishOrientation(true);
     }
 
     @Override protected void onPause() {
+        cameraForeground=false;
+        if(nativeWide!=null)nativeWide.stop(null);
         if(cameraOrientationListener!=null)cameraOrientationListener.disable();
         if (web != null) web.onPause();
         super.onPause();
@@ -778,6 +784,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if(nativeWide!=null){nativeWide.shutdown();nativeWide=null;}
         if(cameraOrientationListener!=null)cameraOrientationListener.disable();
         if(displayManager!=null&&displayRotationListener!=null)
             displayManager.unregisterDisplayListener(displayRotationListener);
@@ -1074,6 +1081,14 @@ public final class MainActivity extends Activity {
             reverseDeviceAddress(token,latitude,longitude);
         }
         @JavascriptInterface public String getRearCameraInfo(){return rearCameraInfo();}
+        @JavascriptInterface public boolean hasNativeWide(){return cameraForeground&&wideCamera().available();}
+        @JavascriptInterface public String getNativeWideDiagnostic(){return wideCamera().diagnostic();}
+        @JavascriptInterface public String startNativeWide(int edge){return cameraForeground?wideCamera().start(edge):"";}
+        @JavascriptInterface public String nativeWideStatus(String token){return nativeWide==null?"{\"state\":\"closed\"}":nativeWide.status(token);}
+        @JavascriptInterface public String nativeWidePreview(String token,long seq){return nativeWide==null?"":nativeWide.previewFrame(token,seq);}
+        @JavascriptInterface public boolean nativeWideCapture(String token,int quality){return cameraForeground&&nativeWide!=null&&nativeWide.capture(token,quality);}
+        @JavascriptInterface public String nativeWideStill(String token){return nativeWide==null?"":nativeWide.takeStill(token);}
+        @JavascriptInterface public void stopNativeWide(String token){if(nativeWide!=null)nativeWide.stop(token);}
         @JavascriptInterface public void openDeviceGallery(){MainActivity.this.openDeviceGallery();}
         @JavascriptInterface public void pickedBatchFinished(String batchId,int imported,int failed,String firstError){
             runOnUiThread(()->completePickedBatch(batchId,imported,failed,firstError));

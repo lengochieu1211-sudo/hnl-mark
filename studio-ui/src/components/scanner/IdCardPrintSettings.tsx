@@ -1,5 +1,5 @@
+import {DisclosureSummary} from '../common/DisclosureHeader';
 import React,{useState} from 'react';
-import {ChevronDown} from 'lucide-react';
 import type {IdCardLayoutOptions,IdCardPagePlan,IdCardMarginsMm} from '../../services/scannerPrintLayout';
 
 type Props={
@@ -50,7 +50,7 @@ export function IdCardPrintSettings({options:o,onChange,width,height,marginMm,pa
    </label>
   </div>
   <details className="group rounded-lg bg-[#101E32] border border-white/10 p-2">
-   <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-2 cursor-pointer text-xs font-medium min-h-9">Khoảng cách và lề riêng <ChevronDown size={18} aria-hidden="true" className="text-[#E2B74B] shrink-0 transition-transform group-open:rotate-180"/></summary>
+   <DisclosureSummary title="Khoảng cách và lề riêng" />
    <div className="grid grid-cols-2 gap-2 mt-2">
     {o.facesPerPerson===2&&<label className="text-xs text-[#AEBBD0]">Giữa hai mặt (mm)
      <input className={field} type="number" min={0} max={30} value={o.faceGapMm} onChange={e=>change('faceGapMm',numberField(e.target.value))}/>

@@ -1,5 +1,6 @@
+import {DisclosureSummary} from '../common/DisclosureHeader';
 import React,{useState} from 'react';
-import {ChevronRight,RotateCcw,Save} from 'lucide-react';
+import {RotateCcw,Save} from 'lucide-react';
 import {DEFAULT_PRINT_PROFILE,safePrintProfile,savePrintProfile,type ScanPrintProfile} from '../../services/scannerEdits';
 type Props={profile:ScanPrintProfile;onChange:(value:ScanPrintProfile)=>void;disabled:boolean};
 export function ScanPrintControls({profile,onChange,disabled}:Props){
@@ -7,9 +8,7 @@ export function ScanPrintControls({profile,onChange,disabled}:Props){
  const update=(patch:Partial<ScanPrintProfile>)=>{setMessage('');onChange(safePrintProfile({...profile,...patch}));};
  const fields=[['strength','Làm sạch nền / rõ chữ',0,100],['brightness','Độ sáng',85,115],['contrast','Tương phản',80,120]] as const;
  return <details className="group/print rounded-lg border border-white/10 bg-[#101E32] p-2 space-y-2">
-  <summary className="list-none [&::-webkit-details-marker]:hidden flex min-h-9 items-center gap-1.5 cursor-pointer text-[#E2B74B] font-semibold text-xs">
-   <ChevronRight size={16} aria-hidden="true" className="shrink-0 transition-transform group-open/print:rotate-90"/>Tinh chỉnh bản in
-  </summary>
+  <DisclosureSummary title="Tinh chỉnh bản in" />
   <fieldset disabled={disabled} className="min-w-0 space-y-3 disabled:opacity-50">
    {fields.map(([key,label,min,max])=><label key={key} className="block text-xs space-y-1">
     <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums">{profile[key]}%</span></span>

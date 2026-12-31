@@ -50,3 +50,12 @@ export async function applyVerifiedNativeWide(track:Pick<MediaStreamTrack,'getCa
   throw Error('Không xác nhận được tỷ lệ góc rộng từ camera.');
  return actual;
 }
+
+/** Hysteresis at the optical boundary: one switch per gesture, never digital <1. */
+export function pinchLensIntent(startZoom:number,ratio:number,isWide:boolean,wideChoice:string|null,switched:boolean):{zoom:number;switchTo?:string;unavailable?:boolean}{
+ const effective=startZoom*ratio;
+ if(!switched&&!isWide&&effective<.84)
+  return wideChoice?{zoom:1,switchTo:wideChoice}:{zoom:1,unavailable:true};
+ if(!switched&&isWide&&effective>1.22)return {zoom:1,switchTo:normalRearLens};
+ return {zoom:Math.max(1,Math.min(5,effective))};
+}

@@ -1,0 +1,49 @@
+/* Shared accordion headers: stable title, one icon, one open-state color/direction.
+   Direct-child selectors keep nested native disclosures independent. */
+.hnl-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  box-sizing: border-box;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.hnl-disclosure-trigger:not(summary) { min-height: 48px; }
+.hnl-disclosure-summary {
+  list-style: none;
+  padding: 6px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #F8FAFC;
+}
+.hnl-disclosure-summary::-webkit-details-marker { display: none; }
+.hnl-disclosure-summary::marker { content: ''; }
+.hnl-disclosure-title { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.hnl-disclosure-trailing { flex: 0 0 auto; color: #94A3B8; font-size: 12px; }
+.hnl-disclosure-chevron {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: #94A3B8;
+  transform: rotate(0deg);
+  transition: transform 160ms ease, color 160ms ease;
+}
+.hnl-disclosure-trigger[aria-expanded="true"] > .hnl-disclosure-chevron,
+details[open] > .hnl-disclosure-trigger > .hnl-disclosure-chevron {
+  transform: rotate(180deg);
+  color: #E2B74B;
+}
+.hnl-disclosure-trigger:focus-visible {
+  outline: 2px solid #E2B74B;
+  outline-offset: -2px;
+}
+.hnl-disclosure-trigger:hover { background-color: rgba(255, 255, 255, 0.025); }
+.hnl-disclosure-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .hnl-disclosure-chevron { transition: none; }
+}

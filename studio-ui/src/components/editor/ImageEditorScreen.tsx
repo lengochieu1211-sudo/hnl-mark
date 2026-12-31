@@ -1,4 +1,5 @@
 import {mediaStampCode} from '../../services/timemarkSerial';
+import {DisclosureChevron,DisclosureSummary} from '../common/DisclosureHeader';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
@@ -205,10 +206,10 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
   return (
     <div data-hnl-screen="editor" className="px-4 py-3 space-y-3.5 max-w-4xl mx-auto">
       {/* Top Toolbar: Title + Undo / Reset Original */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="text-[16px] font-semibold text-[#F8FAFC] truncate">Chỉnh sửa ảnh</h1>
-          <p className="text-[11px] text-[#94A3B8] truncate">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-[140px]">
+          <h1 className="text-[16px] font-semibold text-[#F8FAFC]">Chỉnh sửa ảnh</h1>
+          <p className="text-[11px] text-[#94A3B8] break-words">
             Giữ nguyên ảnh gốc · Kéo dấu trực tiếp hoặc chụm 2 ngón để zoom ({zoom.toFixed(1)}×)
           </p>
         </div>
@@ -371,14 +372,17 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowCropMenu((s) => !s)}
-              className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition ${
+              aria-expanded={showCropMenu}
+              data-hnl-disclosure-trigger="true"
+              className={`hnl-disclosure-trigger px-2 rounded-xl border text-xs font-semibold transition ${
                 showCropMenu || edits.cropRatio !== 'free'
                   ? 'bg-[#E2B74B]/18 border-[#E2B74B] text-[#E2B74B]'
                   : 'bg-[#111C30] border-white/[0.08] text-[#F8FAFC]'
               }`}
             >
               <Crop className="w-4 h-4 shrink-0" />
-              <span className="truncate">Tỷ lệ khung cắt</span>
+              <span className="hnl-disclosure-title">Tỷ lệ khung cắt</span>
+              <DisclosureChevron />
             </button>
 
             <button
@@ -454,7 +458,7 @@ export const ImageEditorScreen: React.FC<ImageEditorScreenProps> = ({
                 aria-label="Cường độ bộ lọc" onChange={e=>commitEdits({filterStrength:Number(e.target.value)})}
                 className="block w-full mt-2 accent-[#E2B74B] h-2"/>
             </label>}
-            <details className="rounded-lg border border-white/10 p-2 space-y-2"><summary className="text-xs font-semibold text-[#E2B74B] cursor-pointer">Làm đẹp &amp; HD</summary>
+            <details className="rounded-lg border border-white/10 p-2 space-y-2"><DisclosureSummary title="Làm đẹp & HD" />
               {HD_CONTROLS.map(([key,label])=><label key={key} className="block text-xs text-[#CBD5E1]">{label} · {Math.round(resolvePhotoEnhance(edits)[key])}%
                 <input type="range" min={0} max={100} value={resolvePhotoEnhance(edits)[key]} aria-label={label} onChange={ev=>commitEdits({enhanceVersion:2,enhance:{...edits.enhance,[key]:Number(ev.target.value)}})} className="block w-full accent-[#E2B74B]"/>
               </label>)}

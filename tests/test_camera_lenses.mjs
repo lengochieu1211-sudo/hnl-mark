@@ -21,3 +21,10 @@ await assert.rejects(()=>applyVerifiedNativeWide({...track,getSettings:()=>({zoo
 await assert.rejects(()=>applyVerifiedNativeWide({getCapabilities:()=>({zoom:{min:1,max:3}})}),/không cung cấp/i);
 await assert.rejects(()=>applyVerifiedNativeWide({...track,applyConstraints:async()=>{throw Error('hardware rejected')}}),/rejected/);
 console.log('PASS real lens capability contract: explicit/native metadata only, no ordinal guessing, exact ID/readback, native zoom-out and failure');
+const {pinchLensIntent}=await import('../studio-ui/src/services/cameraLenses.ts');
+assert.deepEqual(pinchLensIntent(1,.72,false,'android-wide',false),{zoom:1,switchTo:'android-wide'});
+assert.deepEqual(pinchLensIntent(1,.72,false,null,false),{zoom:1,unavailable:true});
+assert.deepEqual(pinchLensIntent(1,1.3,true,'android-wide',false),{zoom:1,switchTo:'normal'});
+assert.deepEqual(pinchLensIntent(2,.40,false,'android-wide',false),{zoom:1,switchTo:'android-wide'});
+assert.deepEqual(pinchLensIntent(1,.7,false,'android-wide',true),{zoom:1});
+console.log('PASS pinch hysteresis and no digital wide simulation');

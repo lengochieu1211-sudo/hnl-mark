@@ -15,6 +15,7 @@ import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import {VideoStampPreview} from '../watermark/VideoStampPreview';
 import { AccordionSection } from '../common/AccordionSection';
+import { DisclosureSummary } from '../common/DisclosureHeader';
 import { HnlLogoPlaceholder } from '../common/HnlBrandMark';
 import {FONT_OPTIONS,watermarkFontFamily} from '../../services/watermarkFonts';
 import {normalizeWatermarkLogo,logoSrc} from '../../services/watermarkLogo';
@@ -572,8 +573,6 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
                 </span>
               </div>
             </div>
-          </AccordionSection>
-
           {config.templateId==='timemark'&&(
             <div className="rounded-xl border border-[#E2B74B]/30 bg-[#0D1626] p-3 space-y-2">
               <p className="text-xs text-[#CBD5E1]">Timemark gốc: không có nền tối và logo khi chưa bật riêng.</p>
@@ -591,6 +590,8 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
               </button>
             </div>
           )}
+
+          </AccordionSection>
 
           {/* Optional Timemark logo is OFF by default; other templates preserve original toggle. */}
           <AccordionSection
@@ -800,10 +801,7 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
       )}
       {/* Read-only app details. Does not touch camera, stamp, or offline data. */}
       <details aria-label="Thông tin phiên bản ứng dụng" className="rounded-xl border border-white/[0.09] bg-[#0D1626] text-[12px] text-[#CBD5E1]">
-        <summary className="min-h-11 flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 text-[#F8FAFC]">
-          <span className="font-semibold">Thông tin ứng dụng</span>
-          <span className="text-[#E2B74B]">v{hnlBuildInfo.version}</span>
-        </summary>
+        <DisclosureSummary title="Thông tin ứng dụng" trailing={`v${hnlBuildInfo.version}`} />
         <div className="border-t border-white/10 px-3 py-2.5 space-y-1.5">
           <p>Ứng dụng: HNL Mark {isAndroidApk() ? '(Android APK offline)' : '(Web)'}</p>
           <p>Phiên bản: <strong className="text-white">{hnlBuildInfo.version}</strong></p>

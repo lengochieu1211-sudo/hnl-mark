@@ -32,7 +32,8 @@ import { DEMO_IMAGES, DEFAULT_IMAGE_EDITS } from '../../data/mockMedia';
 import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import { setAndroidCameraActive,readRearCameraInfo } from '../../services/deviceBridge';
-import {normalRearLens,nativeWideLens,nativeWideMinimum,parseNativeRearLensInfo,rearLensOptions,photoDeviceId,confirmedPhotoDevice,applyVerifiedNativeWide,type RearLensOption} from '../../services/cameraLenses';
+import {normalRearLens,nativeWideLens,nativeWideMinimum,parseNativeRearLensInfo,rearLensOptions,photoDeviceId,confirmedPhotoDevice,applyVerifiedNativeWide,pinchLensIntent,type RearLensOption} from '../../services/cameraLenses';
+import {androidWideLens,nativeWideAvailable,nativeWideDiagnostic,openNativeWide,type NativeWideSession} from '../../services/nativeWideCamera';
 import { createStampedVideoCapture } from '../../services/stampedVideoCapture';
 import {supportsCameraTorch,flashNeedsLight,sampleCameraLuma,setCameraTorch,type CameraFlashMode} from '../../services/cameraFlash';
 import {recordingOutputEstimate} from '../../services/videoRenderDiagnostics';
@@ -91,6 +92,11 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const [rearNativeMin,setRearNativeMin]=useState<number|null>(null);
   const [rearLensNotice,setRearLensNotice]=useState('');
   const [rearLensActual,setRearLensActual]=useState('');
+  const [androidWide,setAndroidWide]=useState(false);
+  const [wideDiagnostic,setWideDiagnostic]=useState('');
+  const nativeWideRef=useRef<NativeWideSession|null>(null);
+  const pinchSwitchedRef=useRef(false);
+  const lastPinchRef=useRef(0);
   const normalRearDeviceId=useRef('');
   const effectiveRearPhotoLens=mode==='photo'&&lens==='rear'?rearPhotoLens:normalRearLens;
   const [photoFlashMode,setPhotoFlashMode]=useState<CameraFlashMode>('off');
@@ -231,6 +237,19 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     let closed=false;let startingStream:MediaStream|null=null;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);setTorchSupported(false);setRearLensActual('');
     const start=async()=>{
       try{
+        if(effectiveRearPhotoLens===androidWideLens){
+          // Previous WebView track is stopped by effect cleanup; release HAL ownership.
+          await new Promise(resolve=>setTimeout(resolve,250));
+          if(closed)return;
+          const wide=await openNativeWide(photoResolution==='4K'?3840:photoResolution==='720p'?1280:1920,()=>closed,()=>{
+            if(!closed){setRearLensNotice('Camera2 đã ngắt; trở về camera thường.');setRearPhotoLens(normalRearLens);}
+          });
+          if(closed){wide.stop();return;}
+          nativeWideRef.current=wide;startingStream=wide.stream;streamRef.current=wide.stream;
+          if(liveRef.current){liveRef.current.srcObject=wide.stream;await liveRef.current.play().catch(()=>{});}
+          if(closed){wide.stop();return;}
+          setRearLensActual(wide.label);setTorchSupported(false);setCameraReady(true);setAndroidCameraActive(true);return;
+        }
         if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera WebView không khả dụng trên thiết bị này.');
         const video=cameraVideoConstraints(lens,mode==='photo'?{...videoSettings,resolution:photoResolution,fps:30}:videoSettings);
         const exactPhotoDevice=photoDeviceId(effectiveRearPhotoLens);
@@ -259,6 +278,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             if(effectiveRearPhotoLens===normalRearLens&&track){
               normalRearDeviceId.current=track.getSettings().deviceId||'';
               setRearNativeMin(nativeWideMinimum(track));
+              setAndroidWide(nativeWideAvailable());setWideDiagnostic(nativeWideDiagnostic());
             }
           }catch(error){stream.getTracks().forEach(t=>t.stop());throw error;}
         }
@@ -283,7 +303,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         }
       }catch(e){if(!closed){
         if(effectiveRearPhotoLens!==normalRearLens){
-          setRearLensNotice('Không mở được ống kính đã chọn; đang trở về camera thường.');
+          setRearLensNotice('Không mở được ống kính đã chọn; trở về camera thường. '+(effectiveRearPhotoLens===androidWideLens?nativeWideDiagnostic():''));
           setRearPhotoLens(normalRearLens);
           setRearLensActual('');
         }else setCameraError(e instanceof Error?e.message:String(e));
@@ -291,6 +311,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     };
     start();
     return ()=>{closed=true;
+      nativeWideRef.current?.stop();nativeWideRef.current=null;
       startingStream?.getTracks().forEach(t=>t.stop());
       try{if(recorderRef.current&&recorderRef.current.state!=='inactive')recorderRef.current.stop();}catch{}
       streamRef.current?.getTracks().forEach(t=>t.stop());streamRef.current=null;
@@ -360,6 +381,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     if (e.touches.length === 2) {
       pinchStartDistRef.current = getTouchDistance(e.touches);
       pinchStartZoomRef.current = zoomLevel;
+      pinchSwitchedRef.current=false;
     }
   };
 
@@ -367,12 +389,25 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     if (e.touches.length === 2 && pinchStartDistRef.current) {
       const dist = getTouchDistance(e.touches);
       const ratio = dist / pinchStartDistRef.current;
+      if(!cameraReady||captureBusy||pinchSwitchedRef.current)return;
+      if(mode==='photo'&&lens==='rear'){
+        const isWide=rearPhotoLens===nativeWideLens||rearPhotoLens===androidWideLens||rearLensChoices.some(o=>o.value===rearPhotoLens&&o.wide);
+        const wideChoice=rearNativeMin!==null?nativeWideLens:rearLensChoices.find(o=>o.wide)?.value||(androidWide?androidWideLens:null);
+        const intent=pinchLensIntent(pinchStartZoomRef.current,ratio,isWide,wideChoice,false);
+        if(intent.switchTo){
+          pinchSwitchedRef.current=true;lastPinchRef.current=Date.now();setRearLensNotice('');
+          setZoomLevel(1);setShowZoomBadge(false);setRearPhotoLens(intent.switchTo);return;
+        }
+        if(intent.unavailable){pinchSwitchedRef.current=true;setRearLensNotice('Góc rộng chưa khả dụng. '+wideDiagnostic);return;}
+        triggerZoomUpdate(intent.zoom);return;
+      }
       triggerZoomUpdate(pinchStartZoomRef.current * ratio);
     }
   };
 
   const handleTouchEnd = () => {
-    pinchStartDistRef.current = null;
+    if(pinchStartDistRef.current)lastPinchRef.current=Date.now();
+    pinchStartDistRef.current = null;pinchSwitchedRef.current=false;
   };
 
   const handleWheelZoom = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -386,7 +421,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const handlePreviewTap = async (e: React.MouseEvent<HTMLDivElement>) => {
     if (captureBusy||!previewRef.current || !liveRef.current) return;
     if (showVideoQualityPopup || showPhotoQualityPopup || showCameraFilters) { setShowVideoQualityPopup(false); setShowPhotoQualityPopup(false); setShowCameraFilters(false); return; }
-    if(pinchStartDistRef.current)return;
+    if(pinchStartDistRef.current||Date.now()-lastPinchRef.current<400)return;
     const rect=previewRef.current.getBoundingClientRect();
     const x=Math.min(.90,Math.max(.10,(e.clientX-rect.left)/rect.width));
     const y=Math.min(.90,Math.max(.10,(e.clientY-rect.top)/rect.height));
@@ -482,7 +517,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       photoCaptureLock.current=true;setIsPhotoCapturing(true);setShowPhotoQualityPopup(false);setShowCameraFilters(false);
       try{
       const count=burstMode?3:1;
-      if(flashMode!=='off')await prepareFlash(live,streamRef.current?.getVideoTracks()[0]);
+      if(flashMode!=='off'&&!nativeWideRef.current)await prepareFlash(live,streamRef.current?.getVideoTracks()[0]);
+      if(flashMode!=='off'&&nativeWideRef.current)triggerTransientToast('Đèn flash chưa hỗ trợ ở camera góc rộng Camera2.');
       // With flash off, capture the actual frame without waiting for a lamp.
       if(!streamRef.current?.getVideoTracks().some(t=>t.readyState==='live'))throw Error('Camera đã ngắt; vui lòng thử lại.');
       const fix=latestGpsRef.current;
@@ -494,12 +530,14 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         :watermarkConfig.locationSource==='manual'?watermarkConfig.locationText:'';
       setShutterFlash(true);window.setTimeout(()=>setShutterFlash(false),160);
       for(let i=0;i<count;i++){
-        const canvas=document.createElement('canvas');canvas.width=live.videoWidth;canvas.height=live.videoHeight;
+        const nativeShot=nativeWideRef.current?await nativeWideRef.current.capture(photoJpegQuality):null;
+        const source=nativeShot||live;
+        const canvas=document.createElement('canvas');canvas.width=nativeShot?.width||live.videoWidth;canvas.height=nativeShot?.height||live.videoHeight;
         const ctx=canvas.getContext('2d');if(!ctx)throw Error('Không khởi tạo được Canvas');
         if(lens==='front'){ctx.translate(canvas.width,0);ctx.scale(-1,1);}
         const w=canvas.width/zoomLevel,h=canvas.height/zoomLevel;
         ctx.filter=`brightness(${exposureFactor})`;
-        ctx.drawImage(live,(canvas.width-w)/2,(canvas.height-h)/2,w,h,0,0,canvas.width,canvas.height);
+        ctx.drawImage(source,(canvas.width-w)/2,(canvas.height-h)/2,w,h,0,0,canvas.width,canvas.height);
         ctx.filter='none';
         if(i===count-1&&flashTrackRef.current)await releaseFlash();
         // The preview watermark already rotates correctly. Rotate the actual
@@ -1055,6 +1093,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
           onWheel={handleWheelZoom}
           style={previewAspectStyle()}
           className="relative w-full h-full max-w-full max-h-full overflow-hidden rounded-xl bg-[#070E1A] flex items-center justify-center touch-none cursor-crosshair"
@@ -1109,9 +1148,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               <option value={normalRearLens}>Camera thường</option>
               {rearNativeMin!==null&&<option value={nativeWideLens}>Góc rộng {Number(rearNativeMin.toFixed(2))}×</option>}
               {rearLensChoices.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
-              {rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&<option value="unavailable" disabled>Góc rộng chưa khả dụng</option>}
+              {androidWide&&<option value={androidWideLens}>Góc rộng · Camera2</option>}
+              {rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide&&<option value="unavailable" disabled>Góc rộng chưa khả dụng</option>}
             </select>
-            {cameraReady&&rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!rearLensNotice&&<span className="bg-black/65 rounded px-2 py-1 text-[10px] text-[#CBD5E1] text-right">Góc rộng chưa khả dụng</span>}
+            {cameraReady&&rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide&&!rearLensNotice&&<span className="bg-black/65 rounded px-2 py-1 text-[10px] text-[#CBD5E1] text-right">Góc rộng chưa khả dụng{wideDiagnostic?<><br/>{wideDiagnostic}</>:null}</span>}
             {rearLensActual&&cameraReady&&<span role="status" className="bg-black/70 rounded px-2 py-1 text-[10px] text-[#E2B74B] max-w-full text-right">{rearLensActual}</span>}
             {rearLensNotice&&<span role="status" className="bg-black/75 rounded px-2 py-1 text-[10px] text-amber-200 max-w-full text-right">{rearLensNotice}</span>}
           </div>}
@@ -1131,7 +1171,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Transient Zoom Readout (only shown while zooming) */}
           {showZoomBadge && (
             <div className={`absolute ${mode==='photo'&&lens==='rear'?'top-16':'top-3'} right-3 z-20 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-sm text-[#E2B74B] text-xs font-mono-tabular font-semibold pointer-events-none`}>
-              {zoomLevel.toFixed(1)}×
+              {rearPhotoLens===normalRearLens||mode!=='photo'||lens!=='rear'?zoomLevel.toFixed(1)+'×':'Góc rộng · '+zoomLevel.toFixed(1)+'×'}
             </div>
           )}
 
