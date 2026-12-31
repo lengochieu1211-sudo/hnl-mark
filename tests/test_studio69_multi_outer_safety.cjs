@@ -25,4 +25,4 @@ for(const mode of ['overlap','single','clutter']){const s=image(mode),r=scanner.
  assert.equal(multi.length,0,'Overlapping connected papers must not be invented as two independent shapes');
 }if(mode==='clutter')assert.equal(r.confidence,'manual','non-doc clutter');if(mode==='single')assert.equal(r.confidence,'estimated','single clear sheet should auto-detect');}
 
-assert.equal(scanner.SCAN_DETECTOR_REVISION,65); console.log('PASS TEST69: overlapping paper rim requires manual review, single page remains automatic, clutter safe');
+assert.equal(scanner.SCAN_DETECTOR_REVISION,66); console.log('PASS TEST69: overlapping paper rim requires manual review, single page remains automatic, clutter safe');

@@ -9,11 +9,11 @@ assert_build_identity()
 base=re.search(r"applicationId\s+'([^']+)'",g).group(1)
 debug=re.search(r"applicationIdSuffix\s+'([^']+)'",g).group(1)
 assert base=='vn.hnl.xaydung.hnlmark'
-assert debug=='.trial2595'
+assert debug=='.trial2596'
 assert base+debug not in [base,base+'.trial2584',base+'.trial2585',base+'.trial2586',base+'.trial2587']
 assert re.search(r"versionCode\s+2548\b",g)
 assert re.search(r"versionName\s+'2\.5\.47'",g)
-assert "resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 95'" in g
+assert "resValue 'string', 'hnlmark_application_name', 'HNLMark STUDIO 96'" in g
 assert "resValue 'string', 'hnlmark_application_name', 'HNL Mark'" in g
 assert 'applicationIdSuffix' not in g.split('release {',1)[1].split('compileOptions',1)[0]
 manifest=(r/'android/app/src/main/AndroidManifest.xml').read_text()

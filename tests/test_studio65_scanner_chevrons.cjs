@@ -26,5 +26,5 @@ for(const body of [accord,exp]) {
  assert.ok(body.includes('data-hnl-disclosure-trigger="true"')&&body.includes('<DisclosureChevron'),'Shared controlled chevron required');
 }
 const gradle=fs.readFileSync(path.join(__dirname,'../android/app/build.gradle'),'utf8');
-assert.ok(gradle.includes("applicationIdSuffix '.trial2595'")&&gradle.includes('HNLMark STUDIO 95'),'TEST93 APK isolated from TEST92');
+assert.ok(gradle.includes("applicationIdSuffix '.trial2596'")&&gradle.includes('HNLMark STUDIO 96'),'TEST93 APK isolated from TEST92');
 console.log('PASS TEST65: consistent Lucide collapse icons and isolated debug APK');

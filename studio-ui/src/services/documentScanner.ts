@@ -56,7 +56,7 @@ export type ScanFolder = {id:string;name:string;createdAt:number};
 const DB='hnlmark-document-scanner-v1', VERSION=1;
 // 1.5% inset on uncertain detections: never silently crop 6% from CCCD corners.
 export const DEFAULT_CORNERS:ScanCorners=[{x:.015,y:.015},{x:.985,y:.015},{x:.985,y:.985},{x:.015,y:.985}];
-export const SCAN_DETECTOR_REVISION=65;
+export const SCAN_DETECTOR_REVISION=66;
 
 /** Only untouched, failed automatic scans qualify for one new detector attempt.
  * Never change a manual 4-corner edit, an exported scan, or an existing split. */
@@ -1272,10 +1272,111 @@ function detectDocumentEdgesCandidate(image:ImageData,kind:ScanDocumentType='aut
  return color;
 }
 
+/** R66: old yellow/brown paper may be darker, almost the same colour as a
+ * textured desk, or split by an ink line/crease. Use coarse local tone and
+ * texture, not a fixed white threshold. Four side checks and an outer margin
+ * are mandatory; ambiguous backgrounds remain manual. */
+function findAgedPaperOnBackground(image:ImageData,kind:ScanDocumentType,
+ previous:ScanDetection):ScanDetection|null{
+ if(kind==='id-card')return null;
+ const {width:w,height:h,data}=image;
+ if(w<120||h<120||data.length<w*h*4)return null;
+ const oldArea=previous.confidence==='estimated'?quadPolygonArea(previous.corners):0;
+ if(oldArea>.39)return null; // large verified silhouettes already cover a whole page
+ const step=Math.max(3,Math.round(Math.min(w,h)/130));
+ const cols=Math.floor((w-8)/step)+1,rows=Math.floor((h-8)/step)+1,size=cols*rows;
+ const warm=new Float32Array(size),lum=new Float32Array(size),tex=new Float32Array(size);
+ const borderWarm:number[]=[],borderLum:number[]=[],borderTex:number[]=[];
+ const l=(x:number,y:number)=>{const k=(y*w+x)*4;return (data[k]+2*data[k+1]+data[k+2])/4;};
+ for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){
+  const x=4+gx*step,y=4+gy*step,k=gy*cols+gx;
+  let a=0,b=0,v=0;
+  for(const dy of [-2,0,2])for(const dx of [-2,0,2]){
+   const j=((y+dy)*w+x+dx)*4;
+   a+=data[j]-data[j+2];b+=(data[j]+2*data[j+1]+data[j+2])/4;
+  }
+  for(const d of [-2,0,2])v+=Math.abs(l(x-3,y+d)-l(x+3,y+d))+Math.abs(l(x+d,y-3)-l(x+d,y+3));
+  warm[k]=a/9;lum[k]=b/9;tex[k]=v/6;
+  if(gx<2||gy<2||gx>=cols-2||gy>=rows-2){borderWarm.push(warm[k]);borderLum.push(lum[k]);borderTex.push(tex[k]);}
+ }
+ const median=(a:number[])=>{a.sort((x,y)=>x-y);return a[(a.length/2)|0];};
+ const bw=median(borderWarm),bl=median(borderLum),bt=median(borderTex);
+ const mad=median(borderWarm.map(n=>Math.abs(n-bw)));
+ const delta=Math.max(9,2.8*mad+6);
+ const masks:Uint8Array[]=[];
+ for(const mode of ['tone','texture']){
+  if(mode==='texture'&&bt<2.3)continue;
+  const mask=new Uint8Array(size);let total=0;
+  for(let k=0;k<size;k++){
+   const aged=warm[k]>=13&&warm[k]<=112&&lum[k]>52;
+   const distinct=Math.abs(warm[k]-bw)>=delta&&Math.abs(warm[k]-bw)>.10*Math.max(20,Math.abs(bw));
+   const calm=tex[k]<=Math.max(2.55,bt*.58);
+   if(aged&&(mode==='tone'?distinct:calm&&Math.abs(warm[k]-bw)<Math.max(36,delta*2)&&lum[k]>Math.max(67,bl-40))){mask[k]=1;total++;}
+  }
+  if(total>size*.13&&total<size*.80)masks.push(mask);
+ }
+ let best:ScanDetection|null=null,bestArea=0;
+ for(const mask of masks){
+  const closed=morphClose(mask,cols,rows),seen=new Uint8Array(size),queue=new Int32Array(size);
+  const sample=(p:PixelPoint)=>{const x=Math.round((p.x-4)/step),y=Math.round((p.y-4)/step);return x>=0&&y>=0&&x<cols&&y<rows?mask[y*cols+x]:0;};
+  for(let seed=0;seed<size;seed++){
+   if(!closed[seed]||seen[seed])continue;
+   let front=0,tail=1;queue[0]=seed;seen[seed]=1;
+   let minX=cols,maxX=0,minY=rows,maxY=0,raw=0;
+   const edge:PixelPoint[]=[];
+   while(front<tail){
+    const k=queue[front++],x=k%cols,y=(k/cols)|0;
+    minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);if(mask[k])raw++;
+    let boundary=false;
+    for(const [nx,ny] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]){
+     if(nx<0||ny<0||nx>=cols||ny>=rows||!closed[ny*cols+nx]){boundary=true;continue;}
+     const n=ny*cols+nx;if(!seen[n]){seen[n]=1;queue[tail++]=n;}
+    }
+    if(boundary)edge.push({x:4+x*step,y:4+y*step});
+   }
+   const coverage=tail/size,extent=(maxX-minX+1)*(maxY-minY+1);
+   if(coverage<.16||coverage>.75||raw/extent<.49||minX<2||minY<2||maxX>=cols-2||maxY>=rows-2||edge.length<16)continue;
+   const hull=convexHull(edge);
+   const ordered=orderQuad(hullToQuadrilateral(hull)||[]);
+   if(!ordered)continue;
+   const area=quadPolygonArea(ordered)/(w*h);
+   if(area<.15||area>.76||area<oldArea*1.18||area<=bestArea)continue;
+   if(area*w*h<extent*step*step*.59)continue;
+   const cx=ordered.reduce((n,p)=>n+p.x,0)/4,cy=ordered.reduce((n,p)=>n+p.y,0)/4;
+   // Don't accept an inner panel: inner samples must be paper and outer
+   // samples must consistently differ across all four edges.
+   let good=true;
+   for(let i=0;i<4;i++){
+    const a=ordered[i],b=ordered[(i+1)%4],dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+    if(len<Math.min(w,h)*.25){good=false;break;}
+    const nx=dy/len,ny=-dx/len,d=Math.max(step*2,Math.min(w,h)*.024);
+    let contrast=0,inside=0,outside=0;
+    for(let j=1;j<=15;j++){
+     const t=j/16,x=a.x+dx*t,y=a.y+dy*t;
+     const ins=sample({x:x-nx*d,y:y-ny*d}),outs=sample({x:x+nx*d*1.5,y:y+ny*d*1.5});
+     inside+=ins;outside+=outs;if(ins&&!outs)contrast++;
+    }
+    if(inside<9||outside>6||contrast<7){good=false;break;}
+   }
+   if(!good)continue;
+   // Preserve torn edges and ink close to the border with a small overscan.
+   const corners=ordered.map(p=>({x:(p.x+(p.x-cx)*.041)/(w-1),y:(p.y+(p.y-cy)*.041)/(h-1)})) as ScanCorners;
+   if(!validCorners(corners))continue;
+   if(previous.confidence==='estimated'&&!previous.corners.every(p=>{
+    let sign=0;for(let i=0;i<4;i++){const a=corners[i],b=corners[(i+1)%4],cross=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);if(Math.abs(cross)<.012)continue;if(sign&&Math.sign(cross)!==sign)return false;sign=Math.sign(cross);}return true;
+   }))continue;
+   best={corners,confidence:'estimated'};bestArea=area;
+  }
+ }
+ return best;
+}
+
 /** Reject any too-tight four-corner estimate BEFORE auto-flattening or saving.
  * The detector remains free to return a manual full-image frame. */
 export function detectDocumentEdges(image:ImageData,kind:ScanDocumentType='auto'):ScanDetection{
  const found=detectDocumentEdgesCandidate(image,kind);
+ const aged=findAgedPaperOnBackground(image,kind,found);
+ if(aged&&!exposedPaperBeyondQuad(image,aged.corners))return aged;
  if(found.confidence==='estimated'&&exposedPaperBeyondQuad(image,found.corners))return defaultDetection();
  return found;
 }
@@ -1542,6 +1643,77 @@ export function validScanWarp(c:ScanCorners,g:ScanWarpGrid|null|undefined):boole
  if(scanWarpOuterCorners(g).some((p,i)=>!p||Math.hypot(p.x-c[i].x,p.y-c[i].y)>.00001))return false;
  return scanWarpQuads(g).every(validStrip);
 }
+/** Suggest a reversible single-axis strip grid from repeated printed baselines
+ * in a perspective-corrected preview. No OCR or invented glyphs. Correlation
+ * must be unambiguous in every strip; blank, periodic or heavily crumpled
+ * pages keep the manual controls. This is a draft only, never auto-saved. */
+export function suggestScanWarpFromLines(image:ImageData,corners:ScanCorners):ScanWarpGrid|null{
+ if(!validCorners(corners))return null;
+ const {width,height,data}=image;
+ if(width<160||height<160||data.length<width*height*4)return null;
+ const candidate=(axis:'vertical'|'horizontal')=>{
+  const along=axis==='vertical'?width:height,cross=axis==='vertical'?height:width;
+  const light=(u:number,v:number)=>{const x=axis==='vertical'?u:v,y=axis==='vertical'?v:u,k=(y*width+x)*4;return (data[k]+2*data[k+1]+data[k+2])/4;};
+  const profile=(t:number)=>{
+   const out=new Float32Array(cross),cx=Math.round(t*(along-1)),radius=Math.max(8,Math.round(along*.057)),d=Math.max(3,Math.round(cross*.012));
+   for(let v=d+2;v<cross-d-2;v++){
+    let n=0,sum=0;
+    for(let u=Math.max(3,cx-radius);u<=Math.min(along-4,cx+radius);u+=2){
+     // Positive local darkness: remove yellow paper colour and slow shadows.
+     sum+=Math.max(0,(light(u,v-d)+light(u,v+d))/2-light(u,v)-5);n++;
+    }
+    out[v]=sum/Math.max(1,n);
+   }
+   return out;
+  };
+  const ref=profile(.5),lo=Math.round(cross*.16),hi=Math.round(cross*.84),limit=Math.round(cross*.09);
+  const peaks:number[]=[];
+  for(let y=lo+2;y<hi-2;y++)if(ref[y]>8&&ref[y]>=ref[y-1]&&ref[y]>ref[y+1]&&(!peaks.length||y-peaks[peaks.length-1]>cross*.027))peaks.push(y);
+  if(peaks.length<3)return null;
+  const values:number[]=[],strengths:number[]=[];
+  for(const t of [.075,.20,.40,.60,.80,.925]){
+   const p=profile(t),scores:{shift:number;score:number}[]=[];
+   for(let shift=-limit;shift<=limit;shift++){
+    let ab=0,aa=0,bb=0;
+    for(let v=lo;v<hi;v++){const a=ref[v],b=p[v+shift];ab+=a*b;aa+=a*a;bb+=b*b;}
+    scores.push({shift,score:aa>100&&bb>100?ab/Math.sqrt(aa*bb):0});
+   }
+   scores.sort((a,b)=>b.score-a.score);
+   const best=scores[0],second=scores.find(s=>Math.abs(s.shift-best.shift)>Math.max(3,cross*.011));
+   if(best.score<.65||second&&best.score-second.score<.045||Math.abs(best.shift)>=limit-1)return null;
+   values.push(best.shift/cross);strengths.push(best.score);
+  }
+  // End positions are deliberately sampled just inboard of the edge to
+  // avoid borders; fit an affine baseline between them, retaining the bend.
+  const offsets=values.map((v,i)=>v-(values[0]+(values[5]-values[0])*i/5));
+  const amplitude=Math.max(...offsets.map(Math.abs));
+  if(amplitude<.012||amplitude>.09)return null;
+  // Reject alternating/inconsistent severe folds rather than force warping.
+  const sign=Math.sign(offsets.reduce((a,b)=>a+b,0));
+  if(!sign||offsets.slice(1,-1).some(v=>v*sign<-.008))return null;
+  if(offsets.some((v,i)=>i>0&&Math.abs(v-offsets[i-1])>.055))return null;
+  const coeff=squareToQuadrilateral(corners);
+  const map=(u:number,v:number)=>{const den=coeff[6]*u+coeff[7]*v+1;return{x:(coeff[0]*u+coeff[1]*v+coeff[2])/den,y:(coeff[3]*u+coeff[4]*v+coeff[5])/den};};
+  const a:ScanPoint[]=[],b:ScanPoint[]=[];
+  for(let i=0;i<6;i++){const t=i/5,d=offsets[i];
+   a.push(axis==='vertical'?map(t,d):map(d,t));
+   b.push(axis==='vertical'?map(t,1+d):map(1+d,t));
+  }
+  const grid:ScanWarpGrid={axis,points:[...a,...b]};
+  return validScanWarp(corners,grid)?{grid,score:strengths.reduce((s,v)=>s+v,0)/strengths.length}:null;
+ };
+ const vertical=candidate('vertical'),horizontal=candidate('horizontal');
+ if(vertical&&horizontal&&Math.abs(vertical.score-horizontal.score)<.05)return null;
+ return !horizontal||vertical&&vertical.score>=horizontal.score?vertical?.grid??null:horizontal.grid;
+}
+export async function suggestScanWarpDraft(blob:Blob,corners:ScanCorners,ops:ScanImageOp[],signal?:AbortSignal):Promise<ScanWarpGrid|null>{
+ const preview=await flattenDocument(blob,corners,'color',signal,{operations:ops,sharpness:'off',previewMaxEdge:640});
+ if(signal?.aborted)return null;
+ const raster=await sourcePixels(preview,640);
+ if(signal?.aborted)return null;
+ return suggestScanWarpFromLines(raster,corners);
+}
+
 export function transformScanWarpGrid(g:ScanWarpGrid,op:ScanImageOp):ScanWarpGrid{
  const n=g.points.length/2;
  const axis=op==='cw'||op==='ccw'?(g.axis==='vertical'?'horizontal':'vertical'):g.axis;

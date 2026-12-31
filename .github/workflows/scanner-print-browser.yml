@@ -10,6 +10,7 @@ on:
       - 'tests/manual_scanner_batch_browser.py'
       - 'tests/manual_full_ui_browser.py'
       - 'tests/manual_native_wide_browser.py'
+      - 'tests/manual_scanner_aged_paper_browser.py'
       - 'tests/scanner_typography_assertions.py'
       - 'tests/scanner_orientation_fixtures.py'
       - '.github/workflows/scanner-print-browser.yml'
@@ -56,6 +57,7 @@ jobs:
           python3 -u tests/manual_scanner_batch_browser.py scanner-print-evidence | tee scanner-print-evidence/BATCH-RESULT.txt
           python3 -u tests/manual_full_ui_browser.py scanner-print-evidence | tee scanner-print-evidence/FULL-UI-RESULT.txt
           python3 -u tests/manual_native_wide_browser.py scanner-print-evidence | tee scanner-print-evidence/NATIVE-WIDE-RESULT.txt
+          python3 -u tests/manual_scanner_aged_paper_browser.py scanner-print-evidence | tee scanner-print-evidence/AGED-PAPER-RESULT.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

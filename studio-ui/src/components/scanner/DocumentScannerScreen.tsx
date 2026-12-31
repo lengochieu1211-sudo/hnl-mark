@@ -18,7 +18,7 @@ import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scann
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
  DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,renderScanPrintCopy,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,safeScanQuality,
- initScanWarpGrid,scanWarpOuterCorners,validScanWarp,transformScanWarpGrid,
+ initScanWarpGrid,scanWarpOuterCorners,validScanWarp,transformScanWarpGrid,suggestScanWarpDraft,
  addApprovedScanRegions,addScanRegionManually,suggestMultipleDocumentEdges,suggestDocumentEdgesWithinRegion,
  removeScan,restoreScanBatch,updateScanBatch,estimateScanCornersIfUnedited,suggestDocumentEdges,reconcileSavedScanCorners,detectDocumentEdges,validCorners,scannerOrientedPreview,
  type ScanCorners,type ScanFilter,type ScanSharpness,type ScanQuality,type ScanWarpGrid,type ScanFolder,type ScanPage,type ScanPaper,type PdfExportOptions,type ScanDocumentType,type ScanPoint
@@ -778,6 +778,21 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    }finally{if(abortProcessing.current===controller)abortProcessing.current=null;}
   });
  };
+ const autoWarpDraft=async()=>{
+  if(!editing||working||dragPointerId.current!==null||!validCorners(cornerDraft))return;
+  const id=editing.id,snapshot=scanOrientationDraftRef.current;
+  await task('Đang dò độ cong dòng chữ…',async()=>{
+   const controller=new AbortController();abortProcessing.current=controller;
+   try{
+    const next=await suggestScanWarpDraft(editing.original,snapshot.corners,snapshot.ops,controller.signal);
+    const latest=scanOrientationDraftRef.current;
+    if(controller.signal.aborted||scannerEditingIdRef.current!==id||latest.corners!==snapshot.corners||latest.ops!==snapshot.ops||latest.warp!==snapshot.warp)return;
+    if(!next){setNotice('Chưa đủ đường chữ hoặc đường kẻ để tự nắn; giữ nguyên và chỉnh điểm bằng tay.');return;}
+    scanDirtyDrafts.current.add(id);setScanWarpDraft(next);setShowResult(true);
+    setNotice('Đã đề xuất nắn đường cong. Kiểm tra bản xem trước trước khi lưu.');
+   }finally{if(abortProcessing.current===controller)abortProcessing.current=null;}
+  });
+ };
  const updateScanColor=(key:keyof ScanColorAdjust,value:number)=>{
   if(editingId)scanDirtyDrafts.current.add(editingId);
   setScanColorDraft(prev=>({...prev,[key]:value}));setShowResult(true);
@@ -1324,6 +1339,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
      <details data-hnl-scan-fold-section="true" key={`fold-${editing.id}`} className="group rounded-xl border border-white/10 bg-[#101E32] p-2">
       <DisclosureSummary title="Nắn giấy bị gấp" />
       <div className="space-y-2 mt-1">
+      <button type="button" disabled={working||!validCorners(cornerDraft)} onClick={()=>void autoWarpDraft()} className="min-h-10 w-full bg-[#17253D] rounded-lg px-2 text-xs disabled:opacity-40">Tự nắn chữ & đường kẻ</button>
       <div className="grid grid-cols-2 gap-2">
        <label className="text-xs">Số điểm nắn
         <select aria-label="Số điểm chỉnh nếp gấp" value={scanWarpDraft?.points.length||4}
