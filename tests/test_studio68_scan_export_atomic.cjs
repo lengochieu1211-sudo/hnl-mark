@@ -43,6 +43,6 @@ assert.ok(service.includes("const tx=db.transaction('pages','readwrite'),store=t
 assert.ok(service.includes('!unchangedScanProcessingInputs(current,snapshot)'),'atomic guard checks all output settings');
 assert.ok(ui.includes('await saveProcessedScanIfCurrent(p.id,latest,processed)'));
 assert.ok(!ui.includes('const next={...current,processed,autoProcessPending:false};await putScan(next)'));
-assert.ok(gradle.includes("applicationIdSuffix '.trial2594'"),'TEST93 cannot overwrite TEST92');
-assert.ok(gradle.includes("'HNLMark STUDIO 94'"));
+assert.ok(gradle.includes("applicationIdSuffix '.trial2595'"),'TEST93 cannot overwrite TEST92');
+assert.ok(gradle.includes("'HNLMark STUDIO 95'"));
 console.log('PASS TEST68: stale export rejected on corners/filter/sharpness/colors/warp/origin; TEST APK isolated');

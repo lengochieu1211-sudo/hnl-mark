@@ -246,7 +246,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           await new Promise(resolve=>setTimeout(resolve,250));
           if(closed)return;
           const wide=await openNativeWide(photoResolution==='4K'?3840:photoResolution==='720p'?1280:1920,()=>closed,()=>{
-            if(!closed){setRearLensNotice('Camera2 đã ngắt; trở về camera thường.');setRearPhotoLens(normalRearLens);}
+            if(!closed){setRearLensNotice('Camera2 đã ngắt; trở về camera thường.');triggerTransientToast('Đã trở về camera thường.');setRearPhotoLens(normalRearLens);}
           });
           if(closed){wide.stop();return;}
           nativeWideRef.current=wide;startingStream=wide.stream;streamRef.current=wide.stream;
@@ -308,6 +308,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       }catch(e){if(!closed){
         if(effectiveRearPhotoLens!==normalRearLens){
           setRearLensNotice('Không mở được ống kính đã chọn; trở về camera thường. '+(effectiveRearPhotoLens===androidWideLens?String(e instanceof Error?e.message:e).slice(0,120)+' · '+nativeWideDiagnostic():''));
+          triggerTransientToast('Không mở được ống kính; trở về camera thường.');
           setRearPhotoLens(normalRearLens);
           setRearLensActual('');
         }else setCameraError(e instanceof Error?e.message:String(e));
@@ -402,7 +403,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           pinchSwitchedRef.current=true;lastPinchRef.current=Date.now();setRearLensNotice('');
           setZoomLevel(1);setShowZoomBadge(false);setRearPhotoLens(intent.switchTo);return;
         }
-        if(intent.unavailable){pinchSwitchedRef.current=true;setRearLensNotice('Góc rộng chưa khả dụng. '+wideDiagnostic);return;}
+        if(intent.unavailable){pinchSwitchedRef.current=true;triggerTransientToast('Góc rộng chưa khả dụng.');return;}
         triggerZoomUpdate(intent.zoom);return;
       }
       triggerZoomUpdate(pinchStartZoomRef.current * ratio);
@@ -1039,6 +1040,11 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               className="w-full accent-[#E2B74B] h-2" />
             <p className="text-[11px] text-[#94A3B8]">Áp dụng cho ảnh chụp thường, liên tiếp và ảnh đóng dấu mới. Không đổi chất lượng video.</p>
           </div>
+          {/* Optional fallback is in photo settings only, never over the viewfinder. */}
+          {isAndroidApk()&&lens==='rear'&&rearPhotoLens===normalRearLens&&!cameraControlsLocked&&
+            (rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide||!!rearLensNotice)&&
+            <button type="button" onClick={startSystemPhoto} disabled={captureBlocked||!cameraReady} title={wideDiagnostic||'Dùng camera hệ thống'}
+              className="min-h-9 w-full rounded-lg border border-white/15 bg-white/[0.06] text-[#F8FAFC] text-xs">Camera gốc</button>}
         </div>
       )}
 
@@ -1209,19 +1215,12 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               onChange={e=>{if(photoCaptureLock.current||cameraControlsLocked)return;setRearLensNotice('');setZoomLevel(1);setShowZoomBadge(false);setRearPhotoLens(e.target.value);}}
               className="min-h-10 max-w-full rounded-lg bg-[#060B14]/90 border border-white/15 text-[#E2B74B] px-2 text-xs disabled:opacity-50">
               <option value={normalRearLens}>1×</option>
-              {rearNativeMin!==null&&<option value={nativeWideLens}>Góc rộng {Number(rearNativeMin.toFixed(2))}×</option>}
+              {rearNativeMin!==null&&<option value={nativeWideLens}>{rearPhotoLens===nativeWideLens&&rearLensActual?rearLensActual:`Góc rộng ${Number(rearNativeMin.toFixed(2))}×`}</option>}
               {rearLensChoices.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
-              {androidWide&&<option value={androidWideLens}>Góc rộng · Camera2</option>}
+              {androidWide&&<option value={androidWideLens}>{rearPhotoLens===androidWideLens&&rearLensActual?rearLensActual:'Góc rộng · Camera2'}</option>}
               {rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide&&<option value="unavailable" disabled>Góc rộng chưa khả dụng</option>}
             </select>}
-            {isAndroidApk()&&rearPhotoLens===normalRearLens&&!cameraControlsLocked&&
-              (rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide||!!rearLensNotice)&&
-              <button type="button" onClick={startSystemPhoto} disabled={captureBlocked||!cameraReady} title="Chụp bằng camera gốc của Android, chọn ống kính góc rộng nếu máy cho phép"
-                className="min-h-10 rounded-lg bg-[#060B14]/90 border border-white/15 text-[#E2B74B] px-2 text-xs">Camera gốc</button>}
             {systemPhotoPending&&!isPhotoCapturing&&<button type="button" onClick={finishSystemPhoto} className="min-h-10 rounded-lg bg-[#060B14]/90 border border-white/15 text-white px-2 text-xs">Quay lại</button>}
-            {cameraReady&&rearNativeMin===null&&!rearLensChoices.some(o=>o.wide)&&!androidWide&&!rearLensNotice&&<span className="bg-black/65 rounded px-2 py-1 text-[10px] text-[#CBD5E1] text-right">Góc rộng chưa khả dụng{wideDiagnostic?<><br/>{wideDiagnostic}</>:null}</span>}
-            {rearLensActual&&cameraReady&&<span role="status" className="bg-black/70 rounded px-2 py-1 text-[10px] text-[#E2B74B] max-w-full text-right">{rearLensActual}</span>}
-            {rearLensNotice&&<span role="status" className="bg-black/75 rounded px-2 py-1 text-[10px] text-amber-200 max-w-full text-right">{rearLensNotice}</span>}
           </div>}
           {/* Recording live timer */}
           {isRecording && (
