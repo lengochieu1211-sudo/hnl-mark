@@ -10,8 +10,8 @@ URL=os.environ.get('HNL_TEST_URL','http://127.0.0.1:4173/')
 fixtures=[('side','id-90.png','A'),('upside','licence-180.png','A'),
           ('blank','blank.png','A'),('outside','id-270.png','B')]
 with sync_playwright() as pw:
-    browser=pw.chromium.launch(executable_path=os.environ.get('HNL_CHROMIUM') or None,args=['--no-sandbox','--disable-dev-shm-usage'])
-    context=browser.new_context(viewport={'width':390,'height':844},service_workers='block')
+    browser=pw.chromium.launch(executable_path=os.environ.get('HNL_CHROMIUM') or None,args=['--no-sandbox','--disable-dev-shm-usage','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
+    context=browser.new_context(viewport={'width':390,'height':844},service_workers='block',permissions=['camera'])
     external=[]
     def route(r):
         if r.request.url.startswith((URL,'blob:','data:')):r.continue_()
@@ -49,6 +49,23 @@ with sync_playwright() as pw:
     page.get_by_text('Xử lý ảnh hàng loạt',exact=True).click()
     panel=page.locator('details').filter(has=page.get_by_text('Xử lý ảnh hàng loạt',exact=True))
     scope=panel.get_by_label('Phạm vi xử lý ảnh')
+    # Real responsive UI: no hidden fields, scope counts and minimum touch height.
+    assert panel.get_by_role('button',name='Tự xoay 0 ảnh theo chữ').is_disabled()
+    for width,height in ((320,640),(393,852),(844,390),(1280,800)):
+        page.set_viewport_size({'width':width,'height':height})
+        panel.scroll_into_view_if_needed()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 2'), width
+        for label in ('Phạm vi xử lý ảnh','Bộ lọc chất lượng hàng loạt','Chất lượng ảnh hàng loạt'):
+            rect=panel.get_by_label(label,exact=True).bounding_box()
+            assert rect and rect['height']>=44 and rect['x']>=0 and rect['x']+rect['width']<=width+1, (width,label,rect)
+        assert panel.get_by_label('Áp dụng cả chỉnh màu',exact=False).is_visible()
+        page.screenshot(path=str(OUT/f'batch-layout-{width}.png'))
+    page.set_viewport_size({'width':390,'height':844})
+    panel.locator('summary').click()
+    assert not scope.is_visible()
+    page.get_by_role('button',name='Mở xử lý ảnh hàng loạt').click()
+    assert scope.is_visible()
+    print('PASS batch layout 320/393/844/1280, touch targets, jump and collapse',flush=True)
     # Current scope: one page, only one JPEG/setting changes, drawing settings remain.
     page.get_by_alt_text('side',exact=True).click()
     scope.select_option('current')
@@ -144,4 +161,20 @@ with sync_playwright() as pw:
     page.screenshot(path=str(OUT/'batch-quality-landscape.png'))
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 2')
     print('PASS landscape no horizontal overflow',flush=True)
+    # Use a synthetic browser MediaStream, not a physical camera or private photos.
+    page.get_by_role('button',name='Chụp quét',exact=True).click()
+    camera=page.get_by_role('dialog',name='Camera quét tài liệu')
+    camera.wait_for()
+    camera.get_by_role('button',name='Chụp trang tài liệu').wait_for()
+    for width,height in ((844,390),(320,640)):
+        page.set_viewport_size({'width':width,'height':height})
+        page.wait_for_timeout(300)
+        preview=camera.locator('.hnl-scan-cam-preview').bounding_box()
+        shutter=camera.get_by_role('button',name='Chụp trang tài liệu').bounding_box()
+        assert preview and preview['height']>=140 and preview['width']>=150,(width,preview)
+        assert shutter and shutter['y']>=0 and shutter['y']+shutter['height']<=height+1,(width,shutter)
+        page.screenshot(path=str(OUT/f'scanner-camera-layout-{width}.png'))
+    camera.get_by_role('button',name='Đóng camera quét').click()
+    print('PASS synthetic camera portrait/landscape: usable preview and shutter',flush=True)
+    assert not external,external
     browser.close()

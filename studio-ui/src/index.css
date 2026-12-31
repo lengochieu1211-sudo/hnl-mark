@@ -86,3 +86,57 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Smart Scan: same navy/gold controls and touch targets as the HNL system. */
+.hnl-scan-field {
+  min-width: 0; min-height: var(--hnl-touch-min); padding: 0 10px;
+  border-radius: var(--hnl-radius-sm); border: 1px solid var(--hnl-border-strong);
+  background: var(--hnl-surface); color: var(--hnl-text-primary);
+}
+.hnl-scan-subcard {
+  border: 1px solid var(--hnl-border-hairline); border-radius: var(--hnl-radius-md);
+  background: var(--hnl-bg-navy); padding: 12px; min-width: 0;
+}
+.hnl-scan-action {
+  min-height: var(--hnl-touch-min); padding: 6px 10px; display: flex; align-items: center;
+  justify-content: center; gap: 8px; border-radius: var(--hnl-radius-sm);
+  font-size: 12px; font-weight: 600; text-align: center;
+}
+.hnl-scan-action svg { flex-shrink: 0; }
+.hnl-scan-primary { background: var(--hnl-gold); color: var(--hnl-bg-obsidian); }
+.hnl-scan-secondary { background: var(--hnl-surface-elevated); border: 1px solid var(--hnl-border-strong); color: var(--hnl-text-primary); }
+.hnl-scan-action:disabled, .hnl-scan-field:disabled { opacity: .4; }
+.hnl-scan-toggle {
+  display: flex; align-items: center; gap: 10px; min-height: var(--hnl-touch-min);
+  font-size: 12px; color: var(--hnl-text-primary); cursor: pointer;
+}
+.hnl-scan-toggle input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--hnl-gold); }
+.hnl-scan-range {
+  display: grid; grid-template-columns: minmax(0,1fr) auto;
+  gap: 2px 8px; align-items: center; font-size: 12px;
+}
+.hnl-scan-range output { color: var(--hnl-gold); font-variant-numeric: tabular-nums; }
+.hnl-scan-range input { grid-column: 1 / -1; width: 100%; height: 30px; min-width: 0; accent-color: var(--hnl-gold); }
+.hnl-scan-progress { width: 100%; height: 8px; accent-color: var(--hnl-gold); }
+[data-hnl-document-scanner] :is(button,select,input,summary):focus-visible {
+  outline: 2px solid var(--hnl-gold); outline-offset: 2px;
+}
+[data-hnl-document-scanner] :is(button,select,input):disabled { cursor: not-allowed; }
+/* On short landscape screens, give the live image its own full-height column. */
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 600px) {
+  .hnl-scan-camera {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 38%);
+    grid-template-rows: auto auto auto auto minmax(0,1fr) auto; gap: 0 6px;
+  }
+  .hnl-scan-camera > :first-child { grid-column: 1 / -1; grid-row: 1; }
+  .hnl-scan-cam-preview { grid-column: 1; grid-row: 2 / 7; margin-right: 0; }
+  .hnl-scan-cam-type { grid-column: 2; grid-row: 2; }
+  .hnl-scan-cam-split { grid-column: 2; grid-row: 3; padding-bottom: 4px; }
+  .hnl-scan-cam-mode { grid-column: 2; grid-row: 4; padding-bottom: 4px; }
+  .hnl-scan-cam-adjust { grid-column: 2; grid-row: 5; overflow: auto; align-content: start; padding-bottom: 0; }
+  .hnl-scan-cam-footer { grid-column: 2; grid-row: 6; padding-top: 4px; overflow-y: auto; max-height: 108px; }
+  .hnl-scan-cam-footer button[aria-label="Chụp trang tài liệu"] { width: 48px; height: 48px; }
+  .hnl-scan-cam-footer button[aria-label="Chụp trang tài liệu"] span { width: 30px; height: 30px; }
+  .hnl-scan-cam-footer > div { gap: 6px; }
+  .hnl-scan-cam-footer > div > span { min-width: 0; }
+}

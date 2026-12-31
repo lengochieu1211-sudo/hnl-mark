@@ -44,6 +44,6 @@ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
  assert.ok(service.includes('current.autoProcessPending')&&service.includes('!shouldApply()'),'never overwrite manual edits');
  assert.ok(ui.includes('previewMaxEdge:760')&&ui.includes('controller.abort()'),'bounded cancellable preview');
  assert.ok(ui.includes('aria-label="Tăng độ nét ảnh scan" type="range"'),'sharpness slider');
- assert.ok(ui.indexOf('Độ bão hòa')<ui.indexOf('Tăng độ nét {scanSharpnessLevelDraft}%'),'sharpness immediately after color');
+ assert.ok(ui.indexOf('Độ bão hòa')<ui.indexOf('Tăng độ nét</span><output>{scanSharpnessLevelDraft}%'),'sharpness immediately after color');
  console.log('PASS TEST56: source-first automatic scan, safe atomic finishing, continuous sharpening slider and preview');
 })().catch(e=>{console.error(e);process.exitCode=1});
