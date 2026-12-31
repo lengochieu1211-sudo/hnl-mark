@@ -42,8 +42,11 @@ with sync_playwright() as p:
  assert page.get_by_label('Số điểm chỉnh nếp gấp').input_value()=='12'
  page.screenshot(path=str(OUT/'aged-paper-nan-de-xuat.png'))
  page.get_by_role('button',name='Làm phẳng & lưu bản scan').click()
- page.wait_for_function("""async()=>{const s=await import('/src/services/documentScanner.ts');const p=await s.getScan('old-fold');return !!p?.processed&&p?.warpGrid?.points?.length===12&&s.validScanWarp(p.corners,p.warpGrid);}""",timeout=30000)
- after=record();assert after['hash']==before['hash'] and after['processed'] and after['warp']
+ page.get_by_text('Đã làm phẳng ảnh và lưu bản scan; ảnh gốc giữ nguyên.',exact=False).wait_for(timeout=30000)
+ after=record();print('Persisted dewarp',{'originalUnchanged':after['hash']==before['hash'],'processed':after['processed'],'points':len(after['warp']['points']) if after['warp'] else 0},flush=True)
+ assert after['hash']==before['hash'] and after['processed'] and after['warp'], (before,after)
+ assert len(after['warp']['points'])==12
+ assert page.evaluate("""async()=>{const s=await import('/src/services/documentScanner.ts');const p=await s.getScan('old-fold');return s.validScanWarp(p.corners,p.warpGrid);}""")
  assert not errors,errors
  page.screenshot(path=str(OUT/'aged-paper-nan-da-luu.png'))
  print('PASS synthetic aged curved rules: real UI draft, 12 points, explicit save, unchanged original SHA.')
