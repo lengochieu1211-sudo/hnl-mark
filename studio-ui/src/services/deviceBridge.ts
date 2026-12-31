@@ -16,6 +16,8 @@ async function nativeTransfer(blob:Blob,name:string,sharing:boolean):Promise<voi
  catch(e){if(sharing)b.abortShare(token);else b.abortSave(token);throw e;}
 }
 export function isAndroidApk():boolean{return !!native();}
+/** Local hardware metadata only; never grants access or opens another camera. */
+export function readRearCameraInfo():string{try{return String(native()?.getRearCameraInfo?.()||'[]');}catch{return '[]';}}
 export async function saveToDevice(blob:Blob,name:string):Promise<void>{if(!blob.size)throw Error('Tệp trống, không thể lưu vào máy');if(native()){
  const next=queue.catch(()=>{}).then(()=>nativeTransfer(blob,name,false));queue=next;await next;return;
 }const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000);}
