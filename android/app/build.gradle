@@ -9,6 +9,7 @@ android {
         applicationId 'vn.hnl.xaydung.hnlmark'
         minSdk 29
         targetSdk 35
+        // Production upgrade: increment the previously released 2548 while retaining identity.
         versionCode 2549
         versionName '2.5.47'
     }
