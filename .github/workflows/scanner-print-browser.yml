@@ -4,6 +4,7 @@ on:
     branches: [dev]
     paths:
       - 'studio-ui/**'
+      - 'android/app/build.gradle' # Recheck scan/print for each isolated TEST APK
       - 'tests/manual_scanner_print_browser.py'
       - 'tests/manual_scanner_text_orientation_browser.py'
       - 'tests/scanner_orientation_fixtures.py'
