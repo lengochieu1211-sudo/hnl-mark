@@ -7,37 +7,54 @@ import {createTimemarkPhoto} from '../../services/timemarkRenderer';
 import {isRenderableStamp} from '../../services/stampRenderer';
 import {mediaWatermarkConfig} from '../../services/watermarkLocation';
 import {stampImportedVideo} from '../../services/importedVideoStamp';
-import {saveToDevice,shareFromDevice} from '../../services/deviceBridge';
+import {saveToDevice,shareFromDevice,isAndroidApk} from '../../services/deviceBridge';
 import {createProjectZip} from '../../services/projectBackup';
 import {mediaExtension} from '../../services/mediaExtensions';
 interface Props {isOpen:boolean;targetItems:MediaItem[];onClose:()=>void;watermarkConfig:WatermarkConfig;onRestoreBackup?:(file:File)=>Promise<void>;onStampedMedia?:(item:MediaItem,stamped:Blob,config:WatermarkConfig)=>Promise<MediaItem>;onValidateVideo?:(item:MediaItem)=>void}
 export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,watermarkConfig,onRestoreBackup,onStampedMedia,onValidateVideo})=>{
  const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(false);
  const [advanced,setAdvanced]=useState(false);
+ const [prepared,setPrepared]=useState<{item:MediaItem;blob:Blob;name:string}|null>(null);
  const picker=useRef<HTMLInputElement>(null);
  const exportAbort=useRef<AbortController|null>(null);
  const busyRef=useRef(false);
  useEffect(()=>()=>{exportAbort.current?.abort();(window as any).__hnlStudioExporting=false;},[]);
  if(!isOpen)return null;
- const close=()=>{if(!busyRef.current){setMessage('');setError(false);setAdvanced(false);onClose();}};
- const run=async(task:()=>Promise<void>,success:string)=>{
+ const close=()=>{if(!busyRef.current){setPrepared(null);setMessage('');setError(false);setAdvanced(false);onClose();}};
+ const run=async(task:()=>Promise<void>,success:string|(()=>string))=>{
  if(busyRef.current)return;busyRef.current=true;(window as any).__hnlStudioExporting=true;setBusy(true);setError(false);setMessage('Đang xử lý tệp thật…');
- try{await task();setMessage(success);}catch(e){setError(true);setMessage(e instanceof Error?e.message:String(e));}finally{busyRef.current=false;(window as any).__hnlStudioExporting=false;setBusy(false);}
+ try{await task();setMessage(typeof success==='function'?success():success);}catch(e){const cancelled=(e as Error)?.name==='AbortError';setError(!cancelled);setMessage(cancelled?'Đã hủy lưu/chia sẻ. Tệp vẫn được giữ.':e instanceof Error?e.message:String(e));}finally{busyRef.current=false;(window as any).__hnlStudioExporting=false;setBusy(false);}
  };
  const getBlob=async(item:MediaItem)=>{if(item.rawBlob?.size)return item.rawBlob;const response=await fetch(item.url);if(!response.ok)throw Error('Không đọc được tệp gốc.');const blob=await response.blob();if(!blob.size)throw Error('Tệp gốc rỗng.');return blob;};
+ const photoWeb=targetItems.length===1&&targetItems[0].kind==='photo'&&!isAndroidApk();
+ const publishPrepared=(sharing:boolean)=>{
+  const current=prepared;
+  if(!current||targetItems.length!==1||targetItems[0]!==current.item)return;
+  // No decode, fetch or await before invoking the OS picker: Safari requires
+  // a fresh user gesture, not the click from before the long render.
+  void run(()=>sharing?shareFromDevice(current.blob,current.name):saveToDevice(current.blob,current.name),
+    sharing?'Đã mở trình chia sẻ. Chọn Lưu hình ảnh nếu có.':'Đã yêu cầu tải xuống. Kiểm tra tệp trong trình duyệt.');
+ };
  const saveSelected=()=>run(async()=>{
+ setPrepared(null);
  if(targetItems.length!==1)throw Error('Lưu từng ảnh/video; dùng Xuất nhiều để tạo ZIP.');
  const it=targetItems[0],blob=await getBlob(it);
  const ext=mediaExtension(blob.type,it.kind,it.title);
- await saveToDevice(blob,`HNLMark_Original_${Date.now()}.${ext}`);
- },'Đã lưu bản gốc vào máy; dữ liệu ảnh/video gốc không thay đổi.');
+ const name=`HNLMark_Original_${Date.now()}.${ext}`;
+ if(photoWeb){setPrepared({item:it,blob,name});return;}
+ await saveToDevice(blob,name);
+ },photoWeb?'Ảnh gốc đã sẵn sàng. Chọn cách lưu bên dưới.':'Đã lưu bản gốc vào máy; dữ liệu ảnh/video gốc không thay đổi.');
  const share=()=>run(async()=>{
+ setPrepared(null);
  if(targetItems.length!==1)throw Error('Chia sẻ một tệp mỗi lần');const it=targetItems[0],blob=await getBlob(it);
- await shareFromDevice(blob,`HNLMark_Original_${Date.now()}.${mediaExtension(blob.type,it.kind,it.title)}`);
- },'Đã gửi yêu cầu mở trình chia sẻ (xác nhận gửi ở ứng dụng đích).');
+ const name=`HNLMark_Original_${Date.now()}.${mediaExtension(blob.type,it.kind,it.title)}`;
+ if(photoWeb){setPrepared({item:it,blob,name});return;}
+ await shareFromDevice(blob,name);
+ },photoWeb?'Ảnh gốc đã sẵn sàng. Chọn cách lưu bên dưới.':'Đã gửi yêu cầu mở trình chia sẻ (xác nhận gửi ở ứng dụng đích).');
  const saveStamped=(sharing:boolean)=>run(async()=>{
    if(targetItems.length!==1)throw Error('Vui lòng chọn một ảnh hoặc video.');
    const it=targetItems[0];
+   if(it.kind==='photo')setPrepared(null);
    let blob:Blob;
    let validatedItem=it;
    if(it.kind==='video'){
@@ -68,9 +85,10 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
    if(it.kind==='video')onValidateVideo?.(validatedItem);
    const extension=it.kind==='video'?(blob.type.includes('mp4')?'mp4':'webm'):'jpg';
    const filename=`HNLMark_Timemark_${Date.now()}.${extension}`;
+   if(it.kind==='photo'&&!isAndroidApk()){setPrepared({item:it,blob,name:filename});return;}
    if(sharing)await shareFromDevice(blob,filename);
    else await saveToDevice(blob,filename);
- },sharing?'Đã mở trình chia sẻ tệp có dấu (xác nhận trong ứng dụng nhận).':'Đã lưu tệp có dấu vào máy.');
+ },()=>targetItems[0]?.kind==='photo'&&!isAndroidApk()?'Ảnh đã sẵn sàng. Chọn cách lưu bên dưới.':sharing?'Đã mở trình chia sẻ tệp có dấu (xác nhận trong ứng dụng nhận).':'Đã lưu tệp có dấu vào máy.');
  const backup=()=>run(async()=>{const zip=await createProjectZip(targetItems,pct=>setMessage('Đang tạo ZIP sao lưu… '+Math.floor(pct)+'%'));
  setMessage('Đang lưu ZIP vào máy…');
  await saveToDevice(zip,`HNLMark_Backup_${Date.now()}.zip`);
@@ -84,6 +102,11 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
    </div>
    {message&&<p role="status" className={'mb-3 rounded-xl px-3 py-2 text-xs '+(error?'bg-red-900/30 text-red-200':'bg-[#183326] text-[#A7F3D0]')}>{message}</p>}
     <div className="space-y-2">
+     {photoWeb&&<p className="text-[11px] text-[#94A3B8]">iPhone: chọn Chia sẻ → Lưu hình ảnh, hoặc Tải tệp.</p>}
+     {photoWeb&&prepared&&prepared.item===targetItems[0]&&<div className="rounded-xl border border-[#E2B74B]/40 bg-[#17253D] p-3 space-y-2" aria-label="Ảnh đã chuẩn bị">
+       <button type="button" disabled={busy} onClick={()=>publishPrepared(true)} className="w-full min-h-11 rounded-lg bg-[#E2B74B] text-[#071121] font-bold text-sm">Lưu vào Ảnh / Chia sẻ</button>
+       <button type="button" disabled={busy} onClick={()=>publishPrepared(false)} className="w-full min-h-11 rounded-lg border border-white/15 text-white text-sm">Tải tệp xuống</button>
+     </div>}
      {targetItems.length>1?<><button type="button" disabled={busy} onClick={backup}
        className="w-full min-h-11 flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-xs px-4 text-left disabled:opacity-40"><FolderArchive size={19}/>Sao lưu dự án ZIP ({targetItems.length})</button>
        <p className="text-xs text-[#94A3B8]">Gói ZIP giữ ảnh/video gốc và dữ liệu chỉnh sửa. Lưu hoặc chia sẻ tệp có dấu từng tệp.</p></>:<>

@@ -77,6 +77,26 @@ with sync_playwright() as p:
   actual=read_sha();assert actual==expected,(actual,expected)
   page.wait_for_function("Array.from(document.images).some(i=>i.alt==='offline-fixture'&&i.naturalWidth===640)",timeout=15000)
   page.screenshot(path=str(OUT/f'{name}-offline-library.png'))
+  nav('Xuất').click()
+  page.get_by_role('button',name='Lưu / Chia sẻ',exact=True).click()
+  sheet=page.get_by_role('dialog',name='Lưu và chia sẻ',exact=True);sheet.wait_for()
+  if name=='chromium':
+   # Synthetic OS share endpoint; verify fresh user gesture and prepared bytes.
+   page.evaluate("""()=>{window.__shareProbe=null;Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__shareProbe={active:navigator.userActivation.isActive,type:data.files[0].type,size:data.files[0].size};}})}""")
+  sheet.get_by_role('button',name='Lưu ảnh / video có dấu vào máy',exact=True).click()
+  ready=sheet.get_by_label('Ảnh đã chuẩn bị');ready.wait_for(timeout=30000)
+  page.screenshot(path=str(OUT/f'{name}-prepared-save.png'))
+  if name=='chromium':
+   assert page.evaluate('window.__shareProbe===null')
+   ready.get_by_role('button',name='Lưu vào Ảnh / Chia sẻ',exact=True).click()
+   result=page.evaluate('window.__shareProbe')
+   assert result and result['active'] and result['type']=='image/jpeg' and result['size']>0,result
+  with page.expect_download(timeout=30000) as event:
+   ready.get_by_role('button',name='Tải tệp xuống',exact=True).click()
+  downloaded=OUT/f'{name}-offline-export.jpg';event.value.save_as(downloaded)
+  with Image.open(downloaded) as saved:assert saved.format=='JPEG' and saved.size==(640,480),saved.size
+  assert read_sha()==expected,'export changed original bytes'
+  sheet.get_by_role('button',name='Đóng',exact=True).click()
   nav('Cài dấu').click()
   info=page.locator('summary').filter(has_text='Thông tin ứng dụng');info.click()
   page.locator('[data-hnl-offline-ready="true"]').wait_for(timeout=10000)
