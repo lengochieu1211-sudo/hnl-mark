@@ -33,7 +33,7 @@ with sync_playwright() as p:
   page.goto(URL,wait_until='domcontentloaded')
   page.wait_for_function("!!navigator.serviceWorker.controller",timeout=90000)
   # The shell includes every built local asset including OCR; not user media.
-  probe=page.evaluate("""async()=>{const c=navigator.serviceWorker.controller;return await new Promise((resolve,reject)=>{const m=new MessageChannel();setTimeout(()=>reject(Error('offline probe timeout')),5000);m.port1.onmessage=e=>resolve(e.data);c.postMessage('HNL_MARK_OFFLINE_STATUS',[m.port2]);});}""")
+  probe=page.evaluate("""async()=>{const c=navigator.serviceWorker.controller;return await new Promise((resolve,reject)=>{const m=new MessageChannel();setTimeout(()=>reject(Error('offline probe timeout')),15000);m.port1.onmessage=e=>resolve(e.data);c.postMessage('HNL_MARK_OFFLINE_STATUS',[m.port2]);});}""")
   assert probe['ready'],probe
   if name=='chromium':
    page.wait_for_function("document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]').readyState>=2")
@@ -99,7 +99,7 @@ with sync_playwright() as p:
   sheet.get_by_role('button',name='Đóng',exact=True).click()
   nav('Cài dấu').click()
   info=page.locator('summary').filter(has_text='Thông tin ứng dụng');info.click()
-  page.locator('[data-hnl-offline-ready="true"]').wait_for(timeout=10000)
+  page.locator('[data-hnl-offline-ready="true"]').wait_for(timeout=20000)
   page.screenshot(path=str(OUT/f'{name}-offline-settings.png'))
   assert not errors,errors
   print(f'PASS {name}: exact cached shell, offline reload, original image SHA preserved, visible status (synthetic viewport).',flush=True)

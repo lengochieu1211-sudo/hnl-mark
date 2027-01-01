@@ -16,7 +16,7 @@ export async function offlineWebStatus(){
      const channel=new MessageChannel();
      let timer:ReturnType<typeof setTimeout>;
      const finish=(value:boolean)=>{clearTimeout(timer);channel.port1.close();resolve(value);};
-     timer=setTimeout(()=>finish(false),2000);
+     timer=setTimeout(()=>finish(false),8000);
      channel.port1.onmessage=event=>finish(event.data?.ready===true&&String(event.data?.version).startsWith('hnlmark-studio-shell-'));
      try{controller.postMessage('HNL_MARK_OFFLINE_STATUS',[channel.port2]);}catch{finish(false);}
    });
