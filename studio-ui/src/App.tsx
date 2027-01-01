@@ -124,9 +124,15 @@ export default function App() {
     }).then(()=>loadMedia()).then(items=>{
       if(!alive)return;
       const newestFirst=[...items].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-      setMediaItems(newestFirst);
+      // A camera shot/import can commit while the initial read is in flight.
+      // Merge rather than replacing newer in-memory items with an older snapshot.
+      setMediaItems(current=>{
+        const byId=new Map(newestFirst.map(item=>[item.id,item]));
+        for(const item of current)byId.set(item.id,item);
+        return [...byId.values()].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+      });
       setLibraryLoadError(migrationWarning);
-      if(newestFirst[0])setActiveMediaId(newestFirst[0].id);
+      if(newestFirst[0])setActiveMediaId(current=>current||newestFirst[0].id);
     }).catch(err=>{console.error('Không đọc được thư viện:',err);if(alive)setLibraryLoadError(String(err));}).finally(()=>{if(alive)setLibraryReady(true);});
     return ()=>{alive=false};
   },[]);

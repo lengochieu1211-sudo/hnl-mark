@@ -9,11 +9,14 @@ URL='http://127.0.0.1:4174/'
 buf=io.BytesIO();im=Image.new('RGB',(640,480),(23,90,160))
 ImageDraw.Draw(im).rectangle((90,80,550,400),fill=(245,245,245));im.save(buf,'PNG')
 raw=buf.getvalue();expected=hashlib.sha256(raw).hexdigest()
+fixture=OUT/'offline-fixture.png';fixture.write_bytes(raw)
 with sync_playwright() as p:
  for name in ('chromium','webkit'):
   browser=getattr(p,name).launch(**({'executable_path':os.environ.get('HNL_CHROMIUM') or None,'args':['--no-sandbox','--disable-dev-shm-usage','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']} if name=='chromium' else {}))
   ctx=browser.new_context(viewport={'width':393,'height':852},device_scale_factor=3,has_touch=True,service_workers='allow',**({'permissions':['camera']} if name=='chromium' else {}))
-  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+  page=ctx.new_page();errors=[];dialogs=[];page.on('pageerror',lambda e:errors.append(str(e)))
+  page.on('dialog',lambda d:(dialogs.append(d.message),d.dismiss()))
+  page.on('console',lambda m:print(f'{name} console {m.type}: {m.text}',flush=True) if m.type in ('error','warning') else None)
   page.goto(URL,wait_until='domcontentloaded')
   page.wait_for_function("!!navigator.serviceWorker.controller",timeout=90000)
   # The shell includes every built local asset including OCR; not user media.
@@ -26,8 +29,18 @@ with sync_playwright() as p:
    page.screenshot(path=str(OUT/'web-camera-clean.png'))
   page.get_by_role('button',name='Đóng camera về trang chính').click()
   nav=lambda label:page.get_by_role('navigation',name='Điều hướng chính').get_by_role('button',name=label,exact=True)
-  page.locator('#hnl-studio-picker').set_input_files({'name':'offline-fixture.png','mimeType':'image/png','buffer':raw})
-  page.get_by_role('button',name='Mở offline-fixture',exact=True).wait_for(timeout=30000)
+  nav('Thư viện').click()
+  # User-visible library initialized and the actual file picker, real file path.
+  page.get_by_text('Chưa có ảnh hoặc video trong thư viện',exact=True).wait_for(timeout=20000)
+  with page.expect_file_chooser() as chooser:
+   page.get_by_role('button',name='Chọn ảnh / video từ máy',exact=True).click()
+  chooser.value.set_files(str(fixture.resolve()))
+  try:
+   page.get_by_role('button',name='Mở offline-fixture',exact=True).wait_for(timeout=30000)
+  except Exception:
+   page.screenshot(path=str(OUT/f'{name}-offline-import-failure.png'))
+   print(f'{name} import failure: dialogs={dialogs}; errors={errors}; body={page.locator("body").inner_text()[:2500]}',flush=True)
+   raise
   # No network after initial install. Reload with same origin, new document.
   ctx.set_offline(True);page.reload(wait_until='domcontentloaded',timeout=30000)
   page.get_by_role('button',name='Đóng camera về trang chính').click()
