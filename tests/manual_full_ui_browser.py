@@ -209,9 +209,8 @@ with sync_playwright() as pw:
     nav('Camera').click()
     camera=page.locator('[data-hnl-screen="camera"]');camera.wait_for()
     lens=page.get_by_role('combobox',name='Ống kính camera sau',exact=True)
-    lens.wait_for()
-    assert lens.input_value()=='normal'
-    assert lens.locator('option[value="unavailable"]').is_disabled(), 'synthetic camera must not fake wide angle'
+    page.wait_for_function("document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]').readyState>=2")
+    assert not lens.is_visible(), 'unsupported camera must have no permanent lens control'
     snap('all-33-camera-lens-selector')
     page.get_by_role('button',name='Bộ lọc camera',exact=True).click()
     snap('all-23-camera-filter')

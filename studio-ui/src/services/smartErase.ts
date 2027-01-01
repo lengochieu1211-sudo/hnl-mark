@@ -39,7 +39,7 @@ export function photoFilterCss(edits:Pick<ImageEdits,'brightness'|'contrast'|'sa
  const n=(v:number|undefined,d:number,lo:number,hi:number)=>Number.isFinite(v)?clamp(v as number,lo,hi):d;
  const k=n(edits.filterStrength,100,0,100)/100;
  const b=n(edits.brightness,100,50,150),c=n(edits.contrast,100,50,150),sat=n(edits.saturation,100,0,180);
- if(k===0||p.id==='original')return `brightness(${b}%) contrast(${c}%) saturate(${sat}%)`;
+ if(k===0||p.id==='original')return b===100&&c===100&&sat===100?'none':`brightness(${b}%) contrast(${c}%) saturate(${sat}%)`;
  return `brightness(${b*(1+(p.b-100)*k/100)}%) contrast(${c*(1+(p.c-100)*k/100)}%) saturate(${sat*(1+(p.s-100)*k/100)}%) sepia(${p.sepia*k}%) hue-rotate(${p.hue*k}deg) grayscale(${p.gray*k}%)`;
 }
 export type PhotoEnhance={skinBright?:number;skinSmooth?:number;sharpness?:number;denoise?:number;clarity?:number;shadows?:number};
@@ -230,7 +230,7 @@ function geometryCanvas(input:HTMLCanvasElement,edits:ImageEdits,preserveInput=f
  if(preserveInput&&canvas===input&&hasPhotoEnhance(edits)){const copy=blankCanvas(canvas.width,canvas.height);const g=copy.getContext('2d');if(!g)throw Error('Không tạo được bộ xử lý ảnh.');g.drawImage(canvas,0,0);canvas=copy;}
  applyPhotoEnhance(canvas,resolvePhotoEnhance(edits),edits.enhanceVersion);
  const filter=photoFilterCss(edits);
- if(filter!=='brightness(100%) contrast(100%) saturate(100%)'){
+ if(filter!=='none'){
   const next=blankCanvas(canvas.width,canvas.height);const g=next.getContext('2d');if(!g)throw Error('Không áp dụng được màu.');
   g.filter=filter;
   g.drawImage(canvas,0,0);canvas=next;

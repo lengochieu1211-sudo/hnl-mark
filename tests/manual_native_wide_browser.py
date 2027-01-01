@@ -13,13 +13,14 @@ with sync_playwright() as p:
     page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(URL,wait_until='domcontentloaded')
     lens=page.get_by_role('combobox',name='Ống kính camera sau')
-    lens.wait_for();page.wait_for_function("!document.querySelector('select[aria-label=\"Ống kính camera sau\"]').disabled")
+    page.wait_for_function("document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]').readyState>=2")
+    assert not lens.is_visible()
     view=page.get_by_label('Khung ngắm camera trực tiếp')
     def pinch(start,end):
         view.evaluate('''async (v,p)=>{const el=v.parentElement;const r=el.getBoundingClientRect();const touch=(id,x)=>new Touch({identifier:id,target:el,clientX:r.x+x,clientY:r.y+170});const fire=(kind,span)=>el.dispatchEvent(new TouchEvent(kind,{bubbles:true,cancelable:true,touches:span?[touch(1,170-span/2),touch(2,170+span/2)]:[]}));fire('touchstart',p[0]);await new Promise(r=>setTimeout(r,75));fire('touchmove',p[1]);await new Promise(r=>setTimeout(r,75));fire('touchend',0);}''',[start,end])
     pinch(140,85);page.get_by_text('Góc rộng chưa khả dụng.',exact=False).last.wait_for()
-    assert lens.input_value()=='normal'
-    assert 'scale(1)' in view.get_attribute('style')
+    assert not lens.is_visible()
+    assert view.evaluate("v=>getComputedStyle(v).transform==='none'")
     page.screenshot(path=str(OUT/'all-34-pinch-unavailable.png'))
     page.get_by_role('button',name='Đóng camera về trang chính').click()
     # APK-like fixture with no public wide route: no useless 1× dropdown.

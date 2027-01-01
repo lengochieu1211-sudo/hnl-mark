@@ -12,6 +12,7 @@ on:
       - 'tests/manual_native_wide_browser.py'
       - 'tests/manual_scanner_aged_paper_browser.py'
       - 'tests/manual_backup_integrity_browser.py'
+      - 'tests/manual_web_offline_browser.py'
       - 'tests/scanner_typography_assertions.py'
       - 'tests/scanner_orientation_fixtures.py'
       - '.github/workflows/scanner-print-browser.yml'
@@ -60,6 +61,16 @@ jobs:
           python3 -u tests/manual_native_wide_browser.py scanner-print-evidence | tee scanner-print-evidence/NATIVE-WIDE-RESULT.txt
           python3 -u tests/manual_scanner_aged_paper_browser.py scanner-print-evidence | tee scanner-print-evidence/AGED-PAPER-RESULT.txt
           python3 -u tests/manual_backup_integrity_browser.py scanner-print-evidence | tee scanner-print-evidence/BACKUP-INTEGRITY-RESULT.txt
+      - name: WebKit and Chromium production build offline
+        run: |
+          python3 -m playwright install --with-deps webkit
+          npm run build --prefix studio-ui
+          (cd studio-ui/dist && python3 -m http.server 4174 --bind 127.0.0.1) > scanner-print-evidence/offline-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:4174/ >/dev/null; then break; fi; sleep 1; done
+          set -o pipefail
+          python3 -u tests/manual_web_offline_browser.py scanner-print-evidence | tee scanner-print-evidence/WEB-OFFLINE-RESULT.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

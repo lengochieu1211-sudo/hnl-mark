@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {PHOTO_FILTERS,photoFilterCss} from '../studio-ui/src/services/smartErase.ts';
 const neutral={brightness:100,contrast:100,saturation:100};
 const baseline=photoFilterCss(neutral);
+assert.equal(baseline,'none','avoid identity CSS filter compositing on Safari');
 assert.equal(PHOTO_FILTERS.length,25);
 assert.equal(new Set(PHOTO_FILTERS.map(x=>x.id)).size,25);
 for(const p of PHOTO_FILTERS){

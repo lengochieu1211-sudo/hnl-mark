@@ -4,7 +4,7 @@ const c=read('studio-ui/src/components/camera/CameraApkScreen.tsx'),v=read('stud
 assert.ok(c.includes('aria-label="Bộ lọc camera"')&&c.includes('PHOTO_FILTERS.map'));
 assert.ok(c.includes('edits:{...DEFAULT_IMAGE_EDITS,...cameraFilterEdits}'));
 assert.ok(c.includes('ctx.filter=`brightness(${exposureFactor})`;'));
-assert.ok(c.includes('filter:`brightness(${exposureFactor}) ${cameraColorFilter}`'));
+assert.ok(c.includes('filter:videoCanvasFilter(exposureFactor,cameraColorFilter)'));
 assert.ok(c.includes('aspectRatio,cameraColorFilter)'));
 assert.ok(v.indexOf('ctx.filter=')<v.indexOf('ctx.drawImage(video'));
 assert.ok(v.indexOf('ctx.restore();')<v.indexOf('drawConfiguredStamp(ctx'));

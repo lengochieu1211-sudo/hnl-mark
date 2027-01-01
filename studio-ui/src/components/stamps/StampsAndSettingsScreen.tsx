@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Sliders } from 'lucide-react';
 import {
   AspectRatioMode,
@@ -23,6 +23,7 @@ import { ImageEditorScreen } from '../editor/ImageEditorScreen';
 import {mediaWatermarkConfig,readDeviceGps,reverseDeviceGpsAddress} from '../../services/watermarkLocation';
 import {isAndroidApk,getSaveLocationLabel,chooseSaveLocation,clearSaveLocation} from '../../services/deviceBridge';
 import {hnlBuildInfo, hnlBuildTimeVi} from '../../services/buildInfo';
+import {offlineWebStatus,requestOfflinePersistence} from '../../services/offlineWeb';
 
 interface StampsAndSettingsScreenProps {
   activeMedia: MediaItem;
@@ -63,6 +64,14 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
   const [gpsError,setGpsError]=useState('');
   const [gpsBusy,setGpsBusy]=useState(false);
   const [saveLocation,setSaveLocation]=useState(()=>getSaveLocationLabel());
+  const [offlineStatus,setOfflineStatus]=useState({ready:false,persisted:false,supported:false});
+  useEffect(()=>{
+    if(isAndroidApk())return;
+    let active=true;
+    const refresh=()=>{void offlineWebStatus().then(value=>{if(active)setOfflineStatus(value);});};
+    refresh();navigator.serviceWorker?.addEventListener('controllerchange',refresh);
+    return()=>{active=false;navigator.serviceWorker?.removeEventListener('controllerchange',refresh);};
+  },[]);
   const effectiveConfig=mediaWatermarkConfig(config,activeMedia);
   const fetchGps=async()=>{setGpsBusy(true);setGpsError('');try{
     const coordinates=await readDeviceGps();
@@ -804,6 +813,12 @@ export const StampsAndSettingsScreen: React.FC<StampsAndSettingsScreenProps> = (
         <DisclosureSummary title="Thông tin ứng dụng" trailing={`v${hnlBuildInfo.version}`} />
         <div className="border-t border-white/10 px-3 py-2.5 space-y-1.5">
           <p>Ứng dụng: HNL Mark {isAndroidApk() ? '(Android APK offline)' : '(Web)'}</p>
+          {!isAndroidApk()&&<div aria-label="Lưu trữ offline" className="space-y-1.5">
+            <p>Ứng dụng offline: <strong data-hnl-offline-ready={String(offlineStatus.ready)} className="text-white">{offlineStatus.ready?'Đã chuẩn bị':'Chưa sẵn sàng'}</strong></p>
+            <p>Ảnh lưu trong Thư viện HNL trên trình duyệt. Để giữ bản riêng, dùng Lưu vào máy hoặc sao lưu ZIP.</p>
+            {offlineStatus.supported&&<button type="button" onClick={async()=>{await requestOfflinePersistence();setOfflineStatus(await offlineWebStatus());}} className="min-h-10 rounded-lg border border-white/10 px-3 text-white">{offlineStatus.persisted?'Đã được bảo vệ lưu trữ':'Yêu cầu giữ dữ liệu offline'}</button>}
+            <p className="text-[11px] text-[#94A3B8]">Trên iPhone: Safari → Chia sẻ → Thêm vào MH chính. Dữ liệu trình duyệt có thể bị xóa khi dọn bộ nhớ; luôn sao lưu ảnh quan trọng.</p>
+          </div>}
           <p>Phiên bản: <strong className="text-white">{hnlBuildInfo.version}</strong></p>
           <p>Ngày giờ tạo bản build: <strong className="text-white">{hnlBuildTimeVi(hnlBuildInfo.createdAtUtc)}</strong></p>
           <p>Mã nguồn: <code className="text-[#E2B74B] break-all">{hnlBuildInfo.sourceSha.slice(0, 12)}</code></p>
