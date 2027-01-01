@@ -26,7 +26,18 @@ with sync_playwright() as p:
   if name=='chromium':
    ctx=p.chromium.launch_persistent_context(profile.name,executable_path=os.environ.get('HNL_CHROMIUM') or None,args=['--no-sandbox','--disable-dev-shm-usage','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],permissions=['camera'],**kwargs)
   else:
-   ctx=p.webkit.launch_persistent_context(profile.name,**kwargs)
+   ctx=p.webkit.launch_persistent_context(profile.name,user_agent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',**kwargs)
+   ctx.add_init_script('''() => {
+     if (!navigator.mediaDevices || !HTMLCanvasElement.prototype.captureStream) return;
+     const get=async()=>{const c=document.createElement('canvas');c.width=960;c.height=1280;
+       const x=c.getContext('2d');let tick=0;
+       const paint=()=>{x.fillStyle='#e52222';x.fillRect(0,0,480,1280);x.fillStyle='#1688ee';x.fillRect(480,0,480,1280);x.fillStyle=tick++%2?'#000':'#fff';x.fillRect(0,0,6,6);};
+       paint();const stream=c.captureStream(20);const interval=setInterval(paint,50);
+       window.addEventListener('pagehide',()=>{clearInterval(interval);stream.getTracks().forEach(t=>t.stop())},{once:true});
+       window.__webkitFixtureStream=stream;return stream;};
+     Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:get});
+     window.__webkitFixtureAvailable=true;
+   }''')
   page=ctx.new_page();errors=[];dialogs=[];page.on('pageerror',lambda e:errors.append(str(e)))
   page.on('dialog',lambda d:(dialogs.append(d.message),d.dismiss()))
   page.on('console',lambda m:print(f'{name} console {m.type}: {m.text}',flush=True) if m.type in ('error','warning') else None)
@@ -35,6 +46,17 @@ with sync_playwright() as p:
   # The shell includes every built local asset including OCR; not user media.
   probe=page.evaluate("""async()=>{const c=navigator.serviceWorker.controller;return await new Promise((resolve,reject)=>{const m=new MessageChannel();setTimeout(()=>reject(Error('offline probe timeout')),15000);m.port1.onmessage=e=>resolve(e.data);c.postMessage('HNL_MARK_OFFLINE_STATUS',[m.port2]);});}""")
   assert probe['ready'],probe
+  if name=='webkit' and page.evaluate('!!window.__webkitFixtureAvailable'):
+   page.wait_for_function("document.querySelector('video').readyState>=2",timeout=20000)
+   page.wait_for_function("getComputedStyle(document.querySelector('canvas[data-hnl-compatible-preview]')).visibility==='visible'",timeout=20000)
+   c=page.locator('canvas[data-hnl-compatible-preview]')
+   px=c.evaluate("c=>{const x=c.getContext('2d'),a=x.getImageData(Math.floor(c.width*.2),Math.floor(c.height*.5),1,1).data,b=x.getImageData(Math.floor(c.width*.8),Math.floor(c.height*.5),1,1).data;return [c.width,c.height,a[0]>a[2]*1.5,b[2]>b[0]*1.5]}")
+   assert px[0]>720 and px[0]<=960 and px[1]<=1280 and px[2:]==[True,True],px
+   page.screenshot(path=str(OUT/'webkit-iphone-compatible-preview.png'))
+   assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>v.srcObject===window.__webkitFixtureStream")
+   print('PASS WebKit iPhone-UA synthetic fixture: compatible preview default, true source raster, original video stream',px,flush=True)
+  elif name=='webkit':
+   print('WebKit canvas captureStream fixture unavailable in this engine; no live camera verification',flush=True)
   if name=='chromium':
    page.wait_for_function("document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]').readyState>=2")
    assert not page.get_by_role('combobox',name='Ống kính camera sau').is_visible()
@@ -62,6 +84,22 @@ with sync_playwright() as p:
    # No software canvas overlays the raw web preview even with HD selected.
    assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>getComputedStyle(v.nextElementSibling).visibility==='hidden'")
    page.get_by_role('button',name='Bộ lọc camera').click()
+   # Alternate compositor route on the same live stream, no new camera or
+   # software HD downsample; test actual raster and fallback.
+   page.get_by_role('button',name='Tùy chỉnh chất lượng ảnh').click()
+   page.get_by_label('Chế độ khung ngắm').select_option('compatible')
+   page.get_by_role('button',name='Xong',exact=True).click()
+   preview=page.locator('canvas[data-hnl-compatible-preview]')
+   page.wait_for_function("getComputedStyle(document.querySelector('canvas[data-hnl-compatible-preview]')).visibility==='visible'")
+   dims=preview.evaluate('''c=>{const a=c.getContext('2d').getImageData(Math.floor(c.width*.2),Math.floor(c.height*.5),1,1).data,b=c.getContext('2d').getImageData(Math.floor(c.width*.8),Math.floor(c.height*.5),1,1).data;return [c.width,c.height,a[0]>a[2]*1.5,b[2]>b[0]*1.5]}''')
+   assert dims==[480,360,True,True],dims
+   assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>v.srcObject===window.__orientationStream")
+   page.screenshot(path=str(OUT/'web-camera-compatible-preview.png'))
+   page.get_by_label('Khung ngắm camera trực tiếp').evaluate('v=>v.pause()')
+   page.wait_for_function("getComputedStyle(document.querySelector('canvas[data-hnl-compatible-preview]')).visibility==='hidden'")
+   page.get_by_label('Khung ngắm camera trực tiếp').evaluate('v=>v.play()')
+   page.wait_for_function("getComputedStyle(document.querySelector('canvas[data-hnl-compatible-preview]')).visibility==='visible'")
+   # Saved image still comes from the original video.
    page.get_by_role('button',name='Chụp ảnh',exact=True).click()
    page.wait_for_function("!document.querySelector('button[aria-label=\"Chụp ảnh\"]').disabled",timeout=30000)
    rows=captured_dimensions();assert len(rows)==1 and rows[0]['w']==480 and rows[0]['h']==360 and rows[0]['leftRed'] and rows[0]['rightBlue'] and rows[0]['edits']['sharpness']==30,rows
@@ -76,6 +114,12 @@ with sync_playwright() as p:
    page.wait_for_function("!document.querySelector('button[aria-label=\"Chụp ảnh\"]').disabled",timeout=30000)
    rows=captured_dimensions();assert len(rows)==2 and any(r['w']==360 and r['h']==480 and r['leftRed'] and r['rightBlue'] for r in rows),rows
    page.screenshot(path=str(OUT/'web-camera-portrait-captured.png'))
+   page.get_by_role('button',name='Tùy chỉnh chất lượng ảnh').click()
+   page.get_by_label('Chế độ khung ngắm').select_option('direct')
+   page.get_by_role('button',name='Xong',exact=True).click()
+   assert preview.evaluate("c=>getComputedStyle(c).visibility==='hidden'")
+   assert page.evaluate("localStorage.getItem('hnlmark-web-preview-mode')")=='direct'
+   print('PASS alternate drawImage preview accurate pixels, paused fallback, original capture, manual switch',flush=True)
    print('PASS chromium landscape raster -> portrait JPEG 360x480; no sideways pixels',flush=True)
    page.evaluate("()=>{clearInterval(window.__orientationTimer);window.__orientationStream.getTracks().forEach(t=>t.stop())}")
 

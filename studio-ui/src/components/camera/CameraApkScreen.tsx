@@ -51,6 +51,7 @@ import {capturedPhotoTurn,orientCapturedCanvas} from '../../services/capturedPho
 import {cropCapturedCanvas,cropWebCapturedCanvas} from '../../services/cameraFrameGeometry';
 import {videoCanvasFilter} from '../../services/videoFramePacer';
 import {waitForWebPreviewFrame} from '../../services/webCameraResume';
+import {defaultWebPreviewMode,startCompatiblePreview,type WebPreviewMode} from '../../services/webCompatiblePreview';
 import {isAndroidApk} from '../../services/deviceBridge';
 
 interface CameraApkScreenProps {
@@ -174,6 +175,19 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<HTMLVideoElement|null>(null);
   const liveHDRef=useRef<HTMLCanvasElement|null>(null);
+  const compatiblePreviewRef=useRef<HTMLCanvasElement|null>(null);
+  const [webPreviewMode,setWebPreviewMode]=useState<WebPreviewMode>(()=>{
+    if(isAndroidApk())return 'direct';
+    try{const saved=localStorage.getItem('hnlmark-web-preview-mode');if(saved==='direct'||saved==='compatible')return saved;}catch{}
+    return defaultWebPreviewMode(navigator.userAgent,navigator.platform,navigator.maxTouchPoints);
+  });
+  const [compatiblePreviewFailed,setCompatiblePreviewFailed]=useState(false);
+  const webPreviewSettings=useRef({zoom:zoomLevel,front:lens==='front'});
+  webPreviewSettings.current={zoom:zoomLevel,front:lens==='front'};
+  const chooseWebPreview=(mode:WebPreviewMode)=>{
+    setWebPreviewMode(mode);setCompatiblePreviewFailed(false);
+    try{localStorage.setItem('hnlmark-web-preview-mode',mode);}catch{}
+  };
   const [liveHDUnavailable,setLiveHDUnavailable]=useState(false);
   const [cameraEffectTab,setCameraEffectTab]=useState<'color'|'beauty'|'hd'>('color');
   const streamRef = useRef<MediaStream|null>(null);
@@ -191,6 +205,12 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   useEffect(()=>{stampedCaptureRef.current?.updateView(zoomLevel,exposureFactor);},[zoomLevel,exposureFactor]);
   const liveHDSettings=useRef<LiveHDSettings>({edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel});
   liveHDSettings.current={edits:resolvePhotoEnhance(cameraFilterEdits),exposure:exposureFactor,zoom:zoomLevel};
+  useEffect(()=>{
+    setCompatiblePreviewFailed(false);
+    const video=liveRef.current,canvas=compatiblePreviewRef.current,frame=previewRef.current;
+    if(isAndroidApk()||mode!=='photo'||webPreviewMode!=='compatible'||!cameraReady||webRecovering||!video||!canvas||!frame)return;
+    return startCompatiblePreview(video,canvas,frame,()=>webPreviewSettings.current,()=>setCompatiblePreviewFailed(true));
+  },[mode,webPreviewMode,cameraReady,webRecovering,lens]);
   // Use the same six-control pixel algorithm as still export, at bounded preview resolution.
   // Do not touch the recording stream, raw capture, stamp, or device camera constraints.
   useEffect(()=>{
@@ -1084,6 +1104,14 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             <p className="text-[11px] text-[#94A3B8]">Tùy khả năng camera; không phóng lớn ảnh để giả lập 4K.</p>
             <p className="text-[11px] text-[#E2B74B]" role="status">Khung camera thật: {cameraReady&&liveRef.current?.videoWidth?liveRef.current.videoWidth+' × '+liveRef.current.videoHeight:'Đang kết nối'}</p>
             {!isAndroidApk()&&<p className="text-[11px] text-[#94A3B8]">Lấy nét: {continuousFocus?'Liên tục':'Thiết bị quản lý'}</p>}
+            {!isAndroidApk()&&<label className="flex items-center justify-between gap-2 text-xs text-[#CBD5E1]">Khung ngắm
+              <select aria-label="Chế độ khung ngắm" value={webPreviewMode} disabled={cameraControlsLocked}
+                className="rounded-lg bg-[#17253D] px-2 min-h-9 text-xs text-white"
+                onChange={e=>chooseWebPreview(e.target.value as WebPreviewMode)}>
+                <option value="direct">Trực tiếp</option><option value="compatible">Tương thích</option>
+              </select>
+            </label>}
+            {!isAndroidApk()&&compatiblePreviewFailed&&<p role="status" className="text-[11px] text-[#94A3B8]">Đang dùng khung ngắm trực tiếp.</p>}
             {!isAndroidApk()&&lens==='rear'&&(rearNativeMin!==null||rearLensChoices.some(o=>o.wide))&&
               <label className="flex items-center justify-between gap-2 text-xs text-[#CBD5E1]">Ống kính
                 <select aria-label="Ống kính camera sau" disabled={!cameraReady||cameraControlsLocked} value={rearPhotoLens}
@@ -1242,6 +1270,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             className="w-full h-full object-cover select-none pointer-events-none" />
           <canvas ref={liveHDRef} aria-hidden="true" className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
             style={{visibility:'hidden',transform:lens==='front'?'scaleX(-1)':'none',filter:cameraColorFilter}} />
+          {!isAndroidApk()&&<canvas ref={compatiblePreviewRef} aria-hidden="true" data-hnl-compatible-preview
+            className="absolute inset-0 w-full h-full pointer-events-none select-none"
+            style={{visibility:'hidden',filter:videoCanvasFilter(exposureFactor,cameraColorFilter)}}/>}
           {cameraReady && mode==='video' && isRecording && audioUnavailable && <div role="status" className="absolute top-14 left-3 z-20 max-w-[70%] rounded-md bg-[#7F1D1D]/90 px-2 py-1 text-left text-[11px] text-white pointer-events-none">Micro tắt · Video không tiếng</div>}
           {webRecovering&&cameraReady&&<div role="status" className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-black/75 text-xs text-white">Đang ổn định camera…</div>}
           {!cameraReady && <div className="absolute inset-0 z-10 flex flex-col gap-3 items-center justify-center p-6 bg-[#071121] text-center">
