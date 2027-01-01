@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {cameraCenterCrop,outputAspect,cropCapturedCanvas} from '../studio-ui/src/services/cameraFrameGeometry.ts';
+import {cameraCenterCrop,outputAspect,cropCapturedCanvas,cropWebCapturedCanvas,webPhotoOutputAspect} from '../studio-ui/src/services/cameraFrameGeometry.ts';
 import {capturedPhotoTurn,orientedFrameSize} from '../studio-ui/src/services/capturedPhotoOrientation.ts';
 import {resolveStampOrientation} from '../studio-ui/src/services/stampOrientation.ts';
 let scenarios=0;
@@ -29,6 +29,21 @@ try{
   assert.ok(Math.abs(out.width/out.height-outputAspect(mode,w,h))<.005);
   assert.equal(ctx.at(-1).length,9);
   scenarios++;
+ }
+ // Stale camera raster after switching device orientation on Safari.
+ for(const [w,h,landscape,mode,visible,ew,eh] of [
+   [480,640,true,'4:3',4/3,480,360],
+   [640,480,false,'4:3',3/4,360,480],
+   [480,640,true,'16:9',16/9,480,270],
+   [640,480,false,'16:9',9/16,270,480],
+   [480,640,true,'1:1',1,480,480],
+   [480,640,true,'full',2,480,240],
+   [640,480,false,'full',.5,240,480],
+ ]){
+   const out=cropWebCapturedCanvas({width:w,height:h},mode,landscape,visible);
+   assert.equal(out.width,ew);assert.equal(out.height,eh);
+   assert.ok(Math.abs(out.width/out.height-webPhotoOutputAspect(mode,landscape,visible))<.002);
+   assert.equal(ctx.at(-1).length,9);scenarios++;
  }
 }finally{globalThis.document=saved;}
 console.log(`PASS TEST37: ${scenarios} camera crop/180 sensor+display cases; preview ratio must still be verified on real phone`);

@@ -48,7 +48,7 @@ import {openCameraWithMicrophone,reopenVideoWithMicrophone,isLiveMicrophone} fro
 import {readDeviceGps,mediaWatermarkConfig,nearbyGpsAddress} from '../../services/watermarkLocation';
 import {normalizeStampAngle,resolveStampOrientation} from '../../services/stampOrientation';
 import {capturedPhotoTurn,orientCapturedCanvas} from '../../services/capturedPhotoOrientation';
-import {cropCapturedCanvas} from '../../services/cameraFrameGeometry';
+import {cropCapturedCanvas,cropWebCapturedCanvas} from '../../services/cameraFrameGeometry';
 import {videoCanvasFilter} from '../../services/videoFramePacer';
 import {waitForWebPreviewFrame} from '../../services/webCameraResume';
 import {isAndroidApk} from '../../services/deviceBridge';
@@ -196,7 +196,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   useEffect(()=>{
     setLiveHDUnavailable(false);
     const canvas=liveHDRef.current,live=liveRef.current;
-    if(!canvas||!live||!cameraReady||mode!=='photo'||!cameraHDActive||isPhotoCapturing)return;
+    // WebKit's 720px software HD surface can be scaled over the full camera
+    // and appear noisy/soft even when stored photos are sharp. Keep raw video
+    // at its actual resolution on web, while preserving all saved HD edits.
+    if(!isAndroidApk()||!canvas||!live||!cameraReady||mode!=='photo'||!cameraHDActive||isPhotoCapturing)return;
     return startLivePhotoEnhance(live,canvas,()=>liveHDSettings.current,()=>setLiveHDUnavailable(true));
   },[cameraReady,mode,cameraHDActive,lens,isPhotoCapturing]);
   // Capture one tiny, unfiltered camera frame for all filter swatches. No extra stream.
@@ -624,6 +627,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     if(mode==='photo'){
       if(photoCaptureLock.current)return;
       photoCaptureLock.current=true;setIsPhotoCapturing(true);setShowPhotoQualityPopup(false);setShowCameraFilters(false);
+      // Lock the visible orientation at shutter press, including burst frames.
+      const shotLandscape=isLandscapeViewport;
+      const shotBounds=previewRef.current?.getBoundingClientRect();
+      const shotVisibleAspect=shotBounds&&shotBounds.height>0?shotBounds.width/shotBounds.height:(shotLandscape?4/3:3/4);
       try{
       const count=burstMode?3:1;
       if(flashMode!=='off'&&!nativeWideRef.current)await prepareFlash(live,streamRef.current?.getVideoTracks()[0]);
@@ -654,7 +661,8 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         // landscape shape for the physical handset. No EXIF-only workaround.
         const quarter=isAndroidApk()?capturedPhotoTurn(canvas.width,canvas.height,
           physicalPhotoAngleRef.current,autoStampOrientationRef.current):0;
-        const output=cropCapturedCanvas(orientCapturedCanvas(canvas,quarter),aspectRatio);
+        const output=isAndroidApk()?cropCapturedCanvas(orientCapturedCanvas(canvas,quarter),aspectRatio)
+          :cropWebCapturedCanvas(canvas,aspectRatio,shotLandscape,shotVisibleAspect);
         const blob=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(Error('Không xuất được ảnh')),'image/jpeg',photoJpegQuality/100));
         const timemarkCode=i===0?previewCode:createTimemarkCode();
         const at=new Date();const item:MediaItem={timemarkCode,id:`cam-${Date.now()}-${i}-${Math.random().toString(36).slice(2,7)}`,
@@ -794,6 +802,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const latestItem = recentMedia[0];
 
   const previewAspectStyle = (): React.CSSProperties => {
+    if(!isAndroidApk()&&aspectRatio!=='full'&&typeof CSS!=='undefined'&&CSS.supports('width','1cqw')){
+      const ratio=aspectRatio==='1:1'?1:aspectRatio==='16:9'?(isLandscapeViewport?16/9:9/16):(isLandscapeViewport?4/3:3/4);
+      return {width:`min(100cqw, ${ratio*100}cqh)`,height:`min(100cqh, ${100/ratio}cqw)`,aspectRatio:String(ratio),maxWidth:'100%',maxHeight:'100%'};
+    }
     if (aspectRatio === '1:1') return { aspectRatio: '1 / 1', maxHeight: '100%' };
     if (aspectRatio === '4:3') return { aspectRatio: isLandscapeViewport ? '4 / 3' : '3 / 4', maxHeight: '100%' };
     if (aspectRatio === '16:9') return { aspectRatio: isLandscapeViewport ? '16 / 9' : '9 / 16', maxHeight: '100%' };
@@ -1047,7 +1059,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
             <div className="flex items-center justify-between gap-2">
               <button type="button" className="text-xs text-[#E2B74B] min-h-8" onClick={()=>onChangeWatermarkConfig?.({cameraEnhance:Object.fromEntries(HD_CONTROLS.map(([key])=>[key,0]))})}>Tắt HD</button>
               <button type="button" className="text-xs text-[#E2B74B] min-h-8" onClick={()=>onChangeWatermarkConfig?.({cameraEnhance:{}})}>HD của mẫu</button>
-              <p role="status" className="text-[10px] text-[#94A3B8] text-right">{liveHDUnavailable?'Không xem trước được HD; ảnh lưu vẫn xử lý.':cameraHDActive?'Xem trước HD nhẹ · ảnh lưu đủ độ phân giải':'Kéo thanh để xem hiệu ứng.'}</p>
+              <p role="status" className="text-[10px] text-[#94A3B8] text-right">{!isAndroidApk()?'HD áp dụng khi lưu ảnh; giữ khung ngắm gốc.':liveHDUnavailable?'Không xem trước được HD; ảnh lưu vẫn xử lý.':cameraHDActive?'Xem trước HD nhẹ · ảnh lưu đủ độ phân giải':'Kéo thanh để xem hiệu ứng.'}</p>
             </div>
           </div>}
         </section>
@@ -1211,7 +1223,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
       )}
 
       {/* 2. LARGE CAMERA VIEWFINDER PREVIEW (No stray white lines or corner frame brackets) */}
-      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-[#020408] p-1 sm:p-2 overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-[#020408] p-1 sm:p-2 overflow-hidden" style={!isAndroidApk()?{containerType:'size'}:undefined}>
         <div
           ref={previewRef}
           onClick={handlePreviewTap}

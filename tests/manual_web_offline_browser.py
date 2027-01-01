@@ -45,13 +45,46 @@ with sync_playwright() as p:
    page.wait_for_function("(()=>{const v=document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]');return v&&!v.paused&&v.readyState>=2&&v.videoWidth>0})()",timeout=15000)
    page.wait_for_function("!document.querySelector('button[aria-label=\"Chụp ảnh\"]').disabled",timeout=15000)
    page.screenshot(path=str(OUT/'web-camera-landscape-resumed.png'))
+   # Retained portrait raster on a landscape viewport, reproduced with a
+   # real canvas media stream in Chromium. The video preview and captured
+   # pixels use the same center-cover crop, never guess a quarter rotation.
+   def synthetic_raster(w,h):
+    page.evaluate('''([w,h])=>{const v=document.querySelector('video[aria-label="Khung ngắm camera trực tiếp"]');window.__orientationStream?.getTracks().forEach(t=>t.stop());const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');const paint=()=>{x.fillStyle='#e52222';x.fillRect(0,0,w/2,h);x.fillStyle='#1688ee';x.fillRect(w/2,0,w/2,h);x.fillStyle='#404040';x.fillRect(0,0,4,4);};paint();clearInterval(window.__orientationTimer);window.__orientationTimer=setInterval(paint,50);window.__orientationStream=c.captureStream(20);v.srcObject=window.__orientationStream;return v.play();}''',[w,h])
+    page.wait_for_function('''([w,h])=>{const v=document.querySelector('video[aria-label="Khung ngắm camera trực tiếp"]');return v&&v.videoWidth===w&&v.videoHeight===h&&v.readyState>=2}''',arg=[w,h])
+   def captured_dimensions():
+    return page.evaluate('''async()=>{const db=await new Promise((res,rej)=>{const q=indexedDB.open('hnlmark-studio-media-v1',2);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});const rows=await new Promise((res,rej)=>{const q=db.transaction('media').objectStore('media').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});db.close();return await Promise.all(rows.filter(r=>r.meta.id.startsWith('cam-')).map(async r=>{const b=r.blob instanceof Blob?r.blob:new Blob([r.blob],{type:r.blobType});const img=await createImageBitmap(b);const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const x=c.getContext('2d');x.drawImage(img,0,0);const a=x.getImageData(Math.floor(c.width*.2),Math.floor(c.height*.5),1,1).data,d=x.getImageData(Math.floor(c.width*.8),Math.floor(c.height*.5),1,1).data;return {w:c.width,h:c.height,leftRed:a[0]>a[2]*1.5,rightBlue:d[2]>d[0]*1.5,edits:r.meta.edits?.enhance??null};}));}''')
+   synthetic_raster(480,640)
+   assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>Math.abs(v.clientWidth/v.clientHeight-4/3)<.02")
+   page.get_by_role('button',name='Bộ lọc camera').click()
+   page.get_by_role('button',name='Chất lượng HD',exact=True).click()
+   page.get_by_role('slider',name='Độ nét',exact=True).fill('30')
+   page.get_by_text('HD áp dụng khi lưu ảnh; giữ khung ngắm gốc.',exact=True).wait_for()
+   # No software canvas overlays the raw web preview even with HD selected.
+   assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>getComputedStyle(v.nextElementSibling).visibility==='hidden'")
+   page.get_by_role('button',name='Bộ lọc camera').click()
+   page.get_by_role('button',name='Chụp ảnh',exact=True).click()
+   page.wait_for_function("!document.querySelector('button[aria-label=\"Chụp ảnh\"]').disabled",timeout=30000)
+   rows=captured_dimensions();assert len(rows)==1 and rows[0]['w']==480 and rows[0]['h']==360 and rows[0]['leftRed'] and rows[0]['rightBlue'] and rows[0]['edits']['sharpness']==30,rows
+   page.screenshot(path=str(OUT/'web-camera-landscape-captured.png'))
+   print('PASS chromium portrait raster -> landscape JPEG 480x360, HD edits retained; raw preview',flush=True)
+
    page.set_viewport_size({'width':393,'height':852})
    page.wait_for_function("(()=>{const v=document.querySelector('video[aria-label=\"Khung ngắm camera trực tiếp\"]');return v&&!v.paused&&v.readyState>=2})()",timeout=15000)
+   synthetic_raster(640,480)
+   assert page.get_by_label('Khung ngắm camera trực tiếp').evaluate("v=>Math.abs(v.clientWidth/v.clientHeight-3/4)<.02")
+   page.get_by_role('button',name='Chụp ảnh',exact=True).click()
+   page.wait_for_function("!document.querySelector('button[aria-label=\"Chụp ảnh\"]').disabled",timeout=30000)
+   rows=captured_dimensions();assert len(rows)==2 and any(r['w']==360 and r['h']==480 and r['leftRed'] and r['rightBlue'] for r in rows),rows
+   page.screenshot(path=str(OUT/'web-camera-portrait-captured.png'))
+   print('PASS chromium landscape raster -> portrait JPEG 360x480; no sideways pixels',flush=True)
+   page.evaluate("()=>{clearInterval(window.__orientationTimer);window.__orientationStream.getTracks().forEach(t=>t.stop())}")
+
   page.get_by_role('button',name='Đóng camera về trang chính').click()
   nav=lambda label:page.get_by_role('navigation',name='Điều hướng chính').get_by_role('button',name=label,exact=True)
   nav('Thư viện').click()
   # User-visible library initialized and the actual file picker, real file path.
-  page.get_by_text('Chưa có ảnh hoặc video trong thư viện',exact=True).wait_for(timeout=20000)
+  if name=='webkit':page.get_by_text('Chưa có ảnh hoặc video trong thư viện',exact=True).wait_for(timeout=20000)
+  else:page.get_by_text('Thư viện HNL Mark',exact=True).wait_for(timeout=20000)
   with page.expect_file_chooser() as chooser:
    page.get_by_role('button',name='Chọn ảnh / video từ máy',exact=True).click()
   chooser.value.set_files(str(fixture.resolve()))

@@ -26,7 +26,8 @@ orientation=read('studio-ui/src/services/capturedPhotoOrientation.ts')
 assert 'capturedPhotoTurn(' in orientation and 'orientCapturedCanvas(' in orientation
 cam=read('studio-ui/src/components/camera/CameraApkScreen.tsx')
 assert 'capturedPhotoTurn(canvas.width,canvas.height,' in cam
-assert 'const output=cropCapturedCanvas(orientCapturedCanvas(canvas,quarter),aspectRatio)' in cam
+assert 'isAndroidApk()?cropCapturedCanvas(orientCapturedCanvas(canvas,quarter),aspectRatio)' in cam
+assert 'cropWebCapturedCanvas(canvas,aspectRatio,shotLandscape,shotVisibleAspect)' in cam
 assert 'orientationDeg:0, captureWatermark:' in cam
 assert '<PhotoPreview compact media={latestItem}' in cam
 assert 'resolveStampOrientation(angle,screen)' in cam # live stamp logic unchanged
