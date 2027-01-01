@@ -110,10 +110,10 @@ export const ExportActionSheet:React.FC<Props>=({isOpen,targetItems,onClose,wate
      {targetItems.length>1?<><button type="button" disabled={busy} onClick={backup}
        className="w-full min-h-11 flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-xs px-4 text-left disabled:opacity-40"><FolderArchive size={19}/>Sao lưu dự án ZIP ({targetItems.length})</button>
        <p className="text-xs text-[#94A3B8]">Gói ZIP giữ ảnh/video gốc và dữ liệu chỉnh sửa. Lưu hoặc chia sẻ tệp có dấu từng tệp.</p></>:<>
-     <button disabled={busy||targetItems.length!==1}
-       onClick={()=>saveStamped(false)} className="w-full min-h-[52px] flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm px-4 text-left disabled:opacity-40"><Download size={19}/>Lưu ảnh / video có dấu vào máy</button>
-     <button disabled={busy||targetItems.length!==1}
-       onClick={()=>saveStamped(true)} className="w-full min-h-[50px] flex gap-3 items-center rounded-xl bg-[#17253D] text-[#E2B74B] font-semibold text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>Chia sẻ ảnh / video có dấu</button></>}
+     {(!photoWeb||!prepared||prepared.item!==targetItems[0])&&<button disabled={busy||targetItems.length!==1}
+       onClick={()=>saveStamped(false)} className="w-full min-h-[52px] flex gap-3 items-center rounded-xl bg-[#E2B74B] text-[#071121] font-semibold text-sm px-4 text-left disabled:opacity-40"><Download size={19}/>Lưu ảnh / video có dấu vào máy</button>}
+     {!photoWeb&&<button disabled={busy||targetItems.length!==1}
+       onClick={()=>saveStamped(true)} className="w-full min-h-[50px] flex gap-3 items-center rounded-xl bg-[#17253D] text-[#E2B74B] font-semibold text-sm px-4 text-left disabled:opacity-40"><Share2 size={19}/>Chia sẻ ảnh / video có dấu</button>}</>}
      {targetItems[0]?.kind==='video'&&!targetItems[0]?.isStamped&&<p className="text-xs text-[#94A3B8]">Video nhập từ máy sẽ được xuất lại với mẫu dấu đã chọn; bản gốc không thay đổi.</p>}
      {targetItems.length===1&&<button type="button" disabled={busy} aria-expanded={advanced} data-hnl-disclosure-trigger="true" onClick={()=>setAdvanced(v=>!v)}
        className="hnl-disclosure-trigger px-3 rounded-xl border border-white/10 text-[#F8FAFC] text-xs"><span className="hnl-disclosure-title">Tệp gốc và sao lưu · Tùy chọn nâng cao</span><DisclosureChevron/></button>}

@@ -50,6 +50,7 @@ import {normalizeStampAngle,resolveStampOrientation} from '../../services/stampO
 import {capturedPhotoTurn,orientCapturedCanvas} from '../../services/capturedPhotoOrientation';
 import {cropCapturedCanvas} from '../../services/cameraFrameGeometry';
 import {videoCanvasFilter} from '../../services/videoFramePacer';
+import {waitForWebPreviewFrame} from '../../services/webCameraResume';
 import {isAndroidApk} from '../../services/deviceBridge';
 
 interface CameraApkScreenProps {
@@ -182,6 +183,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const [cameraError,setCameraError] = useState<string>('');
   const [cameraReady,setCameraReady] = useState(false);
   const [continuousFocus,setContinuousFocus]=useState(false);
+  const [webRecovering,setWebRecovering]=useState(false);
+  const lastWebViewport=useRef(isLandscapeViewport);
+  const pendingWebRotation=useRef(false);
   const captureBusy=isPhotoCapturing||systemPhotoPending||isRecordingStarting||isFinalizing;
   const cameraControlsLocked=captureBusy||isRecording;
   useEffect(()=>{stampedCaptureRef.current?.updateView(zoomLevel,exposureFactor);},[zoomLevel,exposureFactor]);
@@ -344,6 +348,28 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     };
     // Resolution change requires reopening camera; never modify a stream in use for recording.
   },[lens,mode,mode==='photo'?photoResolution:videoSettings.resolution,mode==='photo'?30:videoSettings.fps,cameraRetryKey,effectiveRearPhotoLens,systemPhotoPending]);
+
+  // Safari can briefly mute/freeze a live track after a display rotation.
+  // Resume the same session first, then open it once if no real frame arrives.
+  // No rotation-triggered camera restart in Android or while creating media.
+  useEffect(()=>{
+    if(lastWebViewport.current!==isLandscapeViewport){
+      lastWebViewport.current=isLandscapeViewport;
+      pendingWebRotation.current=true;
+    }
+    if(isAndroidApk()||mode!=='photo'){pendingWebRotation.current=false;return;}
+    if(!pendingWebRotation.current||!cameraReady||cameraControlsLocked||!liveRef.current)return;
+    pendingWebRotation.current=false;
+    const controller=new AbortController(),preview=liveRef.current;
+    setWebRecovering(true);
+    void waitForWebPreviewFrame(preview,controller.signal).then(ok=>{
+      if(controller.signal.aborted)return;
+      setWebRecovering(false);
+      if(!ok){setCameraReady(false);setCameraRetryKey(key=>key+1);}
+    });
+    return()=>{controller.abort();setWebRecovering(false);};
+  },[isLandscapeViewport,mode,cameraReady,cameraControlsLocked]);
+
 
 
   // GPS is prefetched ONLY when the user opted in. It must never delay the shutter.
@@ -592,6 +618,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   };
   const handleShutterPress = async () => {
     if(captureBlocked)return; // Do not allocate another capture behind the recovery dialog.
+    if(webRecovering)return;
     const live=liveRef.current;
     if(!cameraReady||!live||live.readyState<2){triggerTransientToast('Camera chưa sẵn sàng; kiểm tra quyền truy cập.');return;}
     if(mode==='photo'){
@@ -1204,6 +1231,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           <canvas ref={liveHDRef} aria-hidden="true" className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
             style={{visibility:'hidden',transform:lens==='front'?'scaleX(-1)':'none',filter:cameraColorFilter}} />
           {cameraReady && mode==='video' && isRecording && audioUnavailable && <div role="status" className="absolute top-14 left-3 z-20 max-w-[70%] rounded-md bg-[#7F1D1D]/90 px-2 py-1 text-left text-[11px] text-white pointer-events-none">Micro tắt · Video không tiếng</div>}
+          {webRecovering&&cameraReady&&<div role="status" className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-black/75 text-xs text-white">Đang ổn định camera…</div>}
           {!cameraReady && <div className="absolute inset-0 z-10 flex flex-col gap-3 items-center justify-center p-6 bg-[#071121] text-center">
             <p className="text-sm text-[#F8FAFC]">{cameraError||'Đang mở camera thực tế…'}</p>
             <button type="button" onClick={()=>{setCameraError('');setCameraRetryKey(k=>k+1);}} className="rounded-xl bg-[#E2B74B] px-4 py-2 text-[#071121] font-bold text-sm">Thử mở lại camera</button>
@@ -1423,7 +1451,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           {/* Center: Commercial Shutter / Record Button */}
           <button
             type="button"
-            disabled={isRecordingStarting || isFinalizing || isPhotoCapturing || (mode==='photo'&&!cameraReady)}
+            disabled={isRecordingStarting || isFinalizing || isPhotoCapturing || (mode==='photo'&&(!cameraReady||webRecovering))}
              onClick={()=>{handleShutterPress().catch(e=>triggerTransientToast('Lỗi chụp/quay: '+String(e)));}}
             aria-label={
               mode === 'photo'

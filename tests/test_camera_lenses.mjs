@@ -38,3 +38,15 @@ assert.equal(await requestContinuousFocus(ft),true);
 assert.equal(await requestContinuousFocus({...ft,getCapabilities:()=>({})}),false);
 assert.equal(await requestContinuousFocus({...ft,getSettings:()=>({focusMode:'single-shot'})}),false);
 console.log('PASS portrait still-camera dimensions and verified continuous focus');
+
+const {waitForWebPreviewFrame}=await import('../studio-ui/src/services/webCameraResume.ts');
+let nextFrame,playCount=0;
+const preview={readyState:2,videoWidth:1440,videoHeight:1920,paused:true,currentTime:10,
+ requestVideoFrameCallback:fn=>{nextFrame=fn;return 1;},cancelVideoFrameCallback:()=>{},
+ play:async()=>{playCount++;preview.paused=false;queueMicrotask(()=>nextFrame());}};
+assert.equal(await waitForWebPreviewFrame(preview,new AbortController().signal,100),true);
+assert.equal(playCount,1);
+assert.equal(await waitForWebPreviewFrame({...preview,play:async()=>{}},new AbortController().signal,10),false);
+const cancelled=new AbortController();cancelled.abort();
+assert.equal(await waitForWebPreviewFrame(preview,cancelled.signal,100),false);
+console.log('PASS bounded web orientation recovery requires new frame and respects abort');
