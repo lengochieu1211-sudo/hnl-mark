@@ -49,5 +49,5 @@ with patch("emulator_guard.adb",side_effect=[focus,ok,ok,disabled,focus,ok,ok,re
     calls=[c.args for c in mocked.call_args_list if c.args[:3]==("shell","input","tap")]
     assert calls==[("shell","input","tap","60","70")]
 screen=(Path(__file__).resolve().parents[1]/"studio-ui/src/components/camera/CameraApkScreen.tsx").read_text()
-assert "(mode==='photo'&&!cameraReady)" in screen
+assert "(mode==='photo'&&(!cameraReady||webRecovering))" in screen
 print("PASS emulator guard: enabled exact app button, no blind second shutter; photo ready gate")

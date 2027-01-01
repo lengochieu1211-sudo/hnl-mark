@@ -12,7 +12,7 @@ for marker in ('getUserMedia({video,audio:false})','reopenVideoWithMicrophone(',
                'supportedVideoMime(watermarkConfig.videoFormat',
                'recordStartedAtRef.current=Date.now()','Date.now()-recordStartedAtRef.current',
                'if(live.srcObject!==source)live.srcObject=source',
-               "disabled={isRecordingStarting || isFinalizing || isPhotoCapturing || (mode==='photo'&&!cameraReady)}"):
+               "disabled={isRecordingStarting || isFinalizing || isPhotoCapturing || (mode==='photo'&&(!cameraReady||webRecovering))}"):
     assert marker in cam,marker
 __import__('version_contract').assert_build_identity()
 assert 'RECORD_AUDIO ignore' in emu and 'mic-denied-video-attempt.png' in emu
