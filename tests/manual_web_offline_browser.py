@@ -1,19 +1,32 @@
 """Real Chromium and WebKit (iPhone viewport) production build offline reload.
 Uses a disposable synthetic sample; no physical iPhone camera claim."""
-import hashlib,io,os,sys
+import hashlib,io,os,sys,socket,threading,tempfile
+from functools import partial
+from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from pathlib import Path
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
-URL='http://127.0.0.1:4174/'
+DIST=Path(__file__).resolve().parents[1]/'studio-ui'/'dist'
+assert (DIST/'sw.js').exists()
 buf=io.BytesIO();im=Image.new('RGB',(640,480),(23,90,160))
 ImageDraw.Draw(im).rectangle((90,80,550,400),fill=(245,245,245));im.save(buf,'PNG')
 raw=buf.getvalue();expected=hashlib.sha256(raw).hexdigest()
 fixture=OUT/'offline-fixture.png';fixture.write_bytes(raw)
 with sync_playwright() as p:
  for name in ('chromium','webkit'):
-  browser=getattr(p,name).launch(**({'executable_path':os.environ.get('HNL_CHROMIUM') or None,'args':['--no-sandbox','--disable-dev-shm-usage','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']} if name=='chromium' else {}))
-  ctx=browser.new_context(viewport={'width':393,'height':852},device_scale_factor=3,has_touch=True,service_workers='allow',**({'permissions':['camera']} if name=='chromium' else {}))
+  # Both engines use a real local server which will be stopped later. This
+  # avoids WebKit's CDP-style offline emulation rejecting a navigation before
+  # the Service Worker can handle it. No mock or route fulfills requests.
+  server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(DIST)))
+  port=server.server_port;URL=f'http://127.0.0.1:{port}/'
+  thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+  profile=tempfile.TemporaryDirectory(prefix=f'hnl-{name}-offline-')
+  kwargs={'viewport':{'width':393,'height':852},'device_scale_factor':3,'has_touch':True,'service_workers':'allow'}
+  if name=='chromium':
+   ctx=p.chromium.launch_persistent_context(profile.name,executable_path=os.environ.get('HNL_CHROMIUM') or None,args=['--no-sandbox','--disable-dev-shm-usage','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],permissions=['camera'],**kwargs)
+  else:
+   ctx=p.webkit.launch_persistent_context(profile.name,**kwargs)
   page=ctx.new_page();errors=[];dialogs=[];page.on('pageerror',lambda e:errors.append(str(e)))
   page.on('dialog',lambda d:(dialogs.append(d.message),d.dismiss()))
   page.on('console',lambda m:print(f'{name} console {m.type}: {m.text}',flush=True) if m.type in ('error','warning') else None)
@@ -41,13 +54,27 @@ with sync_playwright() as p:
    page.screenshot(path=str(OUT/f'{name}-offline-import-failure.png'))
    print(f'{name} import failure: dialogs={dialogs}; errors={errors}; body={page.locator("body").inner_text()[:2500]}',flush=True)
    raise
-  # No network after initial install. Reload with same origin, new document.
-  ctx.set_offline(True);page.reload(wait_until='domcontentloaded',timeout=30000)
+  def read_sha():
+   return page.evaluate("""async()=>{const db=await new Promise((res,rej)=>{const q=indexedDB.open('hnlmark-studio-media-v1',2);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});const rows=await new Promise((res,rej)=>{const q=db.transaction('media').objectStore('media').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});db.close();const row=rows.find(x=>x.meta.title==='offline-fixture');const bytes=row.blob instanceof Blob?await row.blob.arrayBuffer():row.blob; if((row.blob instanceof Blob?row.blob.type:row.blobType)!=="image/png")throw Error("original MIME lost");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');}""")
+  actual=read_sha();assert actual==expected,(actual,expected)
+  print(f'PASS {name}: original committed online; testing reopen with origin server stopped.',flush=True)
+  # Shut down the origin itself and check the TCP connection fails before
+  # navigating a NEW page, equivalent to reopening the web app offline.
+  server.shutdown();server.server_close();thread.join(timeout=3)
+  try:
+   with socket.create_connection(('127.0.0.1',port),timeout=1):
+    raise AssertionError('Origin server unexpectedly still reachable')
+  except OSError:pass
+  # Keep a blank tab during transition so the browser profile remains alive,
+  # but close the prior app document; no existing rendered UI can satisfy it.
+  previous=page;page=ctx.new_page();previous.close()
+  page.on('pageerror',lambda e:errors.append(str(e)))
+  page.on('console',lambda m:print(f'{name} offline console {m.type}: {m.text}',flush=True) if m.type in ('error','warning') else None)
+  page.goto(URL,wait_until='domcontentloaded',timeout=30000)
   page.get_by_role('button',name='Đóng camera về trang chính').click()
   nav('Thư viện').click()
   page.get_by_role('button',name='Mở offline-fixture',exact=True).wait_for(timeout=30000)
-  actual=page.evaluate("""async()=>{const db=await new Promise((res,rej)=>{const q=indexedDB.open('hnlmark-studio-media-v1',2);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});const rows=await new Promise((res,rej)=>{const q=db.transaction('media').objectStore('media').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});db.close();const row=rows.find(x=>x.meta.title==='offline-fixture');const bytes=row.blob instanceof Blob?await row.blob.arrayBuffer():row.blob; if((row.blob instanceof Blob?row.blob.type:row.blobType)!=="image/png")throw Error("original MIME lost");return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');}""")
-  assert actual==expected,(actual,expected)
+  actual=read_sha();assert actual==expected,(actual,expected)
   page.wait_for_function("Array.from(document.images).some(i=>i.alt==='offline-fixture'&&i.naturalWidth===640)",timeout=15000)
   page.screenshot(path=str(OUT/f'{name}-offline-library.png'))
   nav('Cài dấu').click()
@@ -56,4 +83,4 @@ with sync_playwright() as p:
   page.screenshot(path=str(OUT/f'{name}-offline-settings.png'))
   assert not errors,errors
   print(f'PASS {name}: exact cached shell, offline reload, original image SHA preserved, visible status (synthetic viewport).',flush=True)
-  browser.close()
+  ctx.close();profile.cleanup()
