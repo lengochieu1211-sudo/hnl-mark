@@ -40,7 +40,10 @@ assert capture.index('await storeMedia(newPhoto)')<capture.index('await storeMed
 assert 'URL.revokeObjectURL(derived.url);throw error' in capture
 single=storage.split('export async function storeMedia(')[1].split('export async function storeMediaBatchNew')[0]
 assert 'if(!blob.size)throw' in single and 'if(item.stampedBlob&&!item.stampedBlob.size)throw' in single
-assert 'tr.onabort=()=>reject' in single and 'tr.oncomplete=()=>resolve()' in single
+writer=storage.split('async function writeRows(')[1].split('type TrashRow=')[0]
+assert 'await writeRows(db,[{id:item.id,meta,blob,stampedBlob:item.stampedBlob}],false)' in single
+assert 'tx.onabort=()=>reject' in writer and 'tx.oncomplete=()=>resolve()' in writer
+assert 'await write(await byteRows(rows))' in writer and 'if(!blobSerializationFailure(error))throw error' in writer
 bridge=read('studio-ui/src/services/deviceBridge.ts')
 assert bridge.count('if(!blob.size)throw')==2
 print('PASS single-media commit gate, abort handling, and empty save/share guards (source contract)')

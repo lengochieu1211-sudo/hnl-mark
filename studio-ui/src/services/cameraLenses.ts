@@ -59,3 +59,22 @@ export function pinchLensIntent(startZoom:number,ratio:number,isWide:boolean,wid
  if(!switched&&isWide&&effective>1.22)return {zoom:1,switchTo:normalRearLens};
  return {zoom:Math.max(1,Math.min(5,effective))};
 }
+
+/** Photo-only web negotiation. Request native 4:3 pixels rather than a
+ * 16:9 video raster which loses pixels when the portrait viewfinder crops it.
+ * Ideals, never exact constraints; actual dimensions must be read from video. */
+export function webPhotoDimensions(longEdge:number,portrait:boolean):Pick<MediaTrackConstraints,'width'|'height'>{
+ const shortEdge=Math.round(longEdge*3/4);
+ return {width:{ideal:portrait?shortEdge:longEdge},height:{ideal:portrait?longEdge:shortEdge}};
+}
+export async function requestContinuousFocus(track:Pick<MediaStreamTrack,'getCapabilities'|'applyConstraints'|'getSettings'>|undefined):Promise<boolean>{
+ try{
+  const caps=track?.getCapabilities() as (MediaTrackCapabilities&{focusMode?:string[]})|undefined;
+  if(!track||!caps?.focusMode?.includes('continuous'))return false;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{await Promise.race([track.applyConstraints({advanced:[{focusMode:'continuous'} as MediaTrackConstraintSet]}),
+    new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),1200);})]);}
+  finally{if(timer!==undefined)clearTimeout(timer);}
+  return (track.getSettings() as MediaTrackSettings&{focusMode?:string}).focusMode==='continuous';
+ }catch{return false;}
+}

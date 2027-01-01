@@ -28,3 +28,13 @@ assert.deepEqual(pinchLensIntent(1,1.3,true,'android-wide',false),{zoom:1,switch
 assert.deepEqual(pinchLensIntent(2,.40,false,'android-wide',false),{zoom:1,switchTo:'android-wide'});
 assert.deepEqual(pinchLensIntent(1,.7,false,'android-wide',true),{zoom:1});
 console.log('PASS pinch hysteresis and no digital wide simulation');
+
+const {webPhotoDimensions,requestContinuousFocus}=await import('../studio-ui/src/services/cameraLenses.ts');
+assert.deepEqual(webPhotoDimensions(1920,true),{width:{ideal:1440},height:{ideal:1920}});
+assert.deepEqual(webPhotoDimensions(1920,false),{width:{ideal:1920},height:{ideal:1440}});
+let mode='single-shot';
+const ft={getCapabilities:()=>({focusMode:['continuous','single-shot']}),getSettings:()=>({focusMode:mode}),applyConstraints:async c=>{assert.deepEqual(c,{advanced:[{focusMode:'continuous'}]});mode='continuous';}};
+assert.equal(await requestContinuousFocus(ft),true);
+assert.equal(await requestContinuousFocus({...ft,getCapabilities:()=>({})}),false);
+assert.equal(await requestContinuousFocus({...ft,getSettings:()=>({focusMode:'single-shot'})}),false);
+console.log('PASS portrait still-camera dimensions and verified continuous focus');

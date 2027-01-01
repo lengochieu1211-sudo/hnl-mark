@@ -32,7 +32,7 @@ import { DEMO_IMAGES, DEFAULT_IMAGE_EDITS } from '../../data/mockMedia';
 import { WatermarkOverlay } from '../watermark/WatermarkOverlay';
 import {PhotoPreview} from '../watermark/PhotoPreview';
 import { setAndroidCameraActive,readRearCameraInfo } from '../../services/deviceBridge';
-import {normalRearLens,nativeWideLens,nativeWideMinimum,parseNativeRearLensInfo,rearLensOptions,photoDeviceId,confirmedPhotoDevice,applyVerifiedNativeWide,pinchLensIntent,type RearLensOption} from '../../services/cameraLenses';
+import {normalRearLens,nativeWideLens,nativeWideMinimum,parseNativeRearLensInfo,rearLensOptions,photoDeviceId,confirmedPhotoDevice,applyVerifiedNativeWide,pinchLensIntent,webPhotoDimensions,requestContinuousFocus,type RearLensOption} from '../../services/cameraLenses';
 import {androidWideLens,nativeWideAvailable,nativeWideDiagnostic,openNativeWide,type NativeWideSession} from '../../services/nativeWideCamera';
 import { createStampedVideoCapture } from '../../services/stampedVideoCapture';
 import {supportsCameraTorch,flashNeedsLight,sampleCameraLuma,setCameraTorch,type CameraFlashMode} from '../../services/cameraFlash';
@@ -181,6 +181,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const [cameraError,setCameraError] = useState<string>('');
   const [cameraReady,setCameraReady] = useState(false);
+  const [continuousFocus,setContinuousFocus]=useState(false);
   const captureBusy=isPhotoCapturing||systemPhotoPending||isRecordingStarting||isFinalizing;
   const cameraControlsLocked=captureBusy||isRecording;
   useEffect(()=>{stampedCaptureRef.current?.updateView(zoomLevel,exposureFactor);},[zoomLevel,exposureFactor]);
@@ -238,7 +239,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
     return ()=>window.removeEventListener('hnl-studio:orientation',changed);
   },[]);
   useEffect(()=>{
-    let closed=false;let startingStream:MediaStream|null=null;setCameraReady(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);setTorchSupported(false);setRearLensActual('');
+    let closed=false;let startingStream:MediaStream|null=null;setCameraReady(false);setContinuousFocus(false);setCameraError('');setAudioUnavailable(false);setMicrophoneReady(false);setTorchSupported(false);setRearLensActual('');
     const start=async()=>{
       if(systemPhotoPending)return;
       try{
@@ -257,6 +258,10 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         }
         if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera WebView không khả dụng trên thiết bị này.');
         const video=cameraVideoConstraints(lens,mode==='photo'?{...videoSettings,resolution:photoResolution,fps:30}:videoSettings);
+        if(mode==='photo'&&!isAndroidApk()){
+          const edge=photoResolution==='4K'?3840:photoResolution==='720p'?1280:1920;
+          Object.assign(video,webPhotoDimensions(edge,!isLandscapeViewport));
+        }
         const exactPhotoDevice=photoDeviceId(effectiveRearPhotoLens);
         if(exactPhotoDevice){delete video.facingMode;video.deviceId={exact:exactPhotoDevice};}
         // Open camera independently from the microphone. A failed Android audio source
@@ -310,6 +315,9 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
         }
         if(closed)return;
         setTorchSupported(supportsCameraTorch(stream.getVideoTracks()[0]));
+        if(mode==='photo'&&!isAndroidApk()&&lens==='rear'){
+          void requestContinuousFocus(track).then(ok=>{if(!closed)setContinuousFocus(ok);});
+        }
         setCameraReady(true);setAndroidCameraActive(true);
         if(mode==='photo'&&lens==='rear'&&navigator.mediaDevices.enumerateDevices){
           void navigator.mediaDevices.enumerateDevices().then(devices=>{
@@ -1035,7 +1043,18 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
               ))}
             </div>
             <p className="text-[11px] text-[#94A3B8]">Tùy khả năng camera; không phóng lớn ảnh để giả lập 4K.</p>
-            <p className="text-[11px] text-[#E2B74B]" role="status">Khung camera: {cameraReady&&liveRef.current?.videoWidth?liveRef.current.videoWidth+' × '+liveRef.current.videoHeight:'Đang kết nối'}</p>
+            <p className="text-[11px] text-[#E2B74B]" role="status">Khung camera thật: {cameraReady&&liveRef.current?.videoWidth?liveRef.current.videoWidth+' × '+liveRef.current.videoHeight:'Đang kết nối'}</p>
+            {!isAndroidApk()&&<p className="text-[11px] text-[#94A3B8]">Lấy nét: {continuousFocus?'Liên tục':'Thiết bị quản lý'}</p>}
+            {!isAndroidApk()&&lens==='rear'&&(rearNativeMin!==null||rearLensChoices.some(o=>o.wide))&&
+              <label className="flex items-center justify-between gap-2 text-xs text-[#CBD5E1]">Ống kính
+                <select aria-label="Ống kính camera sau" disabled={!cameraReady||cameraControlsLocked} value={rearPhotoLens}
+                  className="rounded-lg bg-[#17253D] px-2 min-h-9 text-xs text-white"
+                  onChange={e=>{if(photoCaptureLock.current||cameraControlsLocked)return;setRearLensNotice('');setZoomLevel(1);setShowZoomBadge(false);setRearPhotoLens(e.target.value);}}>
+                  <option value={normalRearLens}>1×</option>
+                  {rearNativeMin!==null&&<option value={nativeWideLens}>Góc rộng {Number(rearNativeMin.toFixed(2))}×</option>}
+                  {rearLensChoices.filter(o=>o.wide).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>}
           </div>
           <div className="space-y-1.5">
             <div className="text-[11px] text-[#94A3B8]">Mức nén JPEG · {photoJpegQuality}%</div>
@@ -1221,7 +1240,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
           </div>
           <input ref={systemPhotoInput} type="file" accept="image/*" capture="environment" hidden onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void receiveSystemPhoto(file);}}/>
           {mode==='photo'&&lens==='rear'&&<div className="absolute top-2 right-2 z-30 max-w-[48%] flex flex-col items-end gap-1" onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onTouchStart={e=>e.stopPropagation()} onTouchMove={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()}>
-            {(rearNativeMin!==null||rearLensChoices.some(o=>o.wide)||androidWide)&&<select aria-label="Ống kính camera sau"  title="Chọn ống kính thật hoặc zoom quang do camera cung cấp; không giả lập góc rộng."
+            {isAndroidApk()&&(rearNativeMin!==null||rearLensChoices.some(o=>o.wide)||androidWide)&&<select aria-label="Ống kính camera sau"  title="Chọn ống kính thật hoặc zoom quang do camera cung cấp; không giả lập góc rộng."
               disabled={!cameraReady||cameraControlsLocked} value={rearPhotoLens}
               onChange={e=>{if(photoCaptureLock.current||cameraControlsLocked)return;setRearLensNotice('');setZoomLevel(1);setShowZoomBadge(false);setRearPhotoLens(e.target.value);}}
               className="min-h-10 max-w-full rounded-lg bg-[#060B14]/90 border border-white/15 text-[#E2B74B] px-2 text-xs disabled:opacity-50">
@@ -1247,7 +1266,7 @@ export const CameraApkScreen: React.FC<CameraApkScreenProps> = ({
 
           {/* Transient Zoom Readout (only shown while zooming) */}
           {showZoomBadge && (
-            <div className={`absolute ${mode==='photo'&&lens==='rear'&&(rearNativeMin!==null||rearLensChoices.some(o=>o.wide)||androidWide)?'top-16':'top-3'} right-3 z-20 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-sm text-[#E2B74B] text-xs font-mono-tabular font-semibold pointer-events-none`}>
+            <div className={`absolute ${mode==='photo'&&lens==='rear'&&isAndroidApk()&&(rearNativeMin!==null||rearLensChoices.some(o=>o.wide)||androidWide)?'top-16':'top-3'} right-3 z-20 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-sm text-[#E2B74B] text-xs font-mono-tabular font-semibold pointer-events-none`}>
               {rearPhotoLens===normalRearLens||mode!=='photo'||lens!=='rear'?zoomLevel.toFixed(1)+'×':'Góc rộng · '+zoomLevel.toFixed(1)+'×'}
             </div>
           )}

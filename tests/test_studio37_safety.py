@@ -11,7 +11,8 @@ video=read('studio-ui/src/services/stampedVideoCapture.ts')
 loc=read('studio-ui/src/services/watermarkLocation.ts')
 assert 'await storeMediaBatchNew(prepared)' in backup
 assert 'await storeMedia(media);loaded.push(media)' not in backup
-assert "db.transaction(STORE,'readwrite')" in storage and 'objectStore(STORE).add(row)' in storage
+assert "db.transaction(STORE,'readwrite')" in storage and 'addOnly?store.add(row):store.put(row)' in storage
+assert 'await writeRows(db,rows,true)' in storage and 'if(!blobSerializationFailure(error))throw error' in storage
 assert 'const token=`gps_${Date.now()}_${crypto.randomUUID()}`;' in loc
 assert 'readDeviceGps(3500)' not in cam
 assert 'latestGpsRef.current' in cam and 'photoCaptureLock.current' in cam
