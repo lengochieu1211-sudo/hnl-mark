@@ -50,3 +50,8 @@ export function scannerLiveStabilizeQuad(previous:LiveQuad,next:LiveQuad):LiveQu
  if(delta<=.004)return previous;
  return scannerLiveBlendQuad(previous,next,delta>=.04?.8:delta>=.015?.55:.3);
 }
+
+/** Live analysis may advance only on a new, valid media timestamp. */
+export function scannerLiveFrameFresh(time:number,lastTime:number):boolean{
+ return Number.isFinite(time)&&time>=0&&time>lastTime;
+}

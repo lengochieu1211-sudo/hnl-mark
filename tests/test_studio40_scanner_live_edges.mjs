@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,scannerLiveQuadsAgree,scannerLiveStabilizeQuad}
+import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,scannerLiveFrameFresh}
  from '../studio-ui/src/services/scannerLiveEdges.ts';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`not close ${a} and ${b}`);
 let scenarios=0;
@@ -46,3 +46,9 @@ const moved=q.map(p=>({x:p.x+.05,y:p.y}));
 close(scannerLiveStabilizeQuad(q,modest)[0].x,.111);
 close(scannerLiveStabilizeQuad(q,moved)[0].x,.14);
 console.log('PASS anti-jitter: reject corner outlier, deadband, adaptive following');
+
+assert.equal(scannerLiveFrameFresh(0,-1),true,'initial valid frame');
+assert.equal(scannerLiveFrameFresh(1.25,1),true,'new frame');
+for(const [t,previous] of [[1,1],[.8,1],[NaN,1],[Infinity,1],[-1,-2]])assert.equal(scannerLiveFrameFresh(t,previous),false,'duplicate, rewound or invalid frame');
+assert.equal(scannerLiveFrameFresh(.8,-1),true,'rewind resets state before a fresh check');
+console.log('PASS new frame gating');

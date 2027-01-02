@@ -15,7 +15,7 @@ import {DEFAULT_ID_CARD_LAYOUT,planIdCardPages,type IdCardLayoutOptions,type IdC
 import {scannerTapOnVideo} from '../../services/scannerFocusGeometry';
 import {advanceScannerAuto,freshScannerAutoState,markScannerAutoCaptured,measureScannerAutoFrame,pauseScannerAuto,scannerAutoFinalFrameMatches,
  type ScannerAutoRequest,type ScannerAutoStatus,type ScannerAutoEvidence} from '../../services/scannerAutoCapture';
-import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,type LiveFrameRect} from '../../services/scannerLiveEdges';
+import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,scannerLiveFrameFresh,type LiveFrameRect} from '../../services/scannerLiveEdges';
 import {SCANNER_LOUPE_IMAGE_SIZE,scannerPointAtPointer,scannerCornerWithOffset,scannerLoupeImageRect,scannerLoupeViewportPosition} from '../../services/scannerMagnifier';
 import {
  DEFAULT_CORNERS,SCAN_DETECTOR_REVISION,needsScanDetectorUpgrade,queueFailedScanDetectorUpgrade,createScannerPdf,paperSize,flattenDocument,renderScanPrintCopy,listScanFolders,listScans,getScan,newScanId,putScan,putScanFolder,saveAutomaticScanIfUnedited,saveProcessedScanIfCurrent,unchangedScanProcessingInputs,scanSharpnessPercent,safeScanQuality,
@@ -285,7 +285,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   scanLiveSnapshotRef.current=null;
   setScanLiveCorners(null);setScanLiveFrameRect(null);setScanLiveStatus('searching');
   if(!scanCameraOpen||!scanCameraReady)return;
-  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0,geometry='',lastVideoTime=-1;
+  let disposed=false,timeout=0,previous:ScanCorners|null=null,tracked:ScanCorners|null=null,streak=0,misses=0,geometry='',lastVideoTime=-1,lastAnalyzedAt=0;
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx){setScanLiveStatus('unavailable');return;}
@@ -293,7 +293,7 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
    if(disposed)return;
    const video=scanVideoRef.current,viewport=scanPreviewViewportRef.current;
    let nextDelay=800;
-   if(video&&viewport&&video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0){
+   if(video&&viewport&&document.visibilityState==='visible'&&!video.paused&&!video.ended&&video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0){
     const display=scannerLiveContainRect(viewport.clientWidth,viewport.clientHeight,video.videoWidth,video.videoHeight);
     if(display)setScanLiveFrameRect(old=>old&&Math.abs(old.left-display.left)<.5&&Math.abs(old.top-display.top)<.5&&Math.abs(old.width-display.width)<.5&&Math.abs(old.height-display.height)<.5?old:display);
     try{
@@ -303,6 +303,22 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
       scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');
      }
+     // Never scan the same frame twice or spend detector time on a paused/hidden stream.
+     // A duplicate does not count towards the two-frame edge stability or auto shutter dwell.
+     const freshVideo=scannerLiveFrameFresh(video.currentTime,lastVideoTime);
+     if(!freshVideo){
+      const rewind=Number.isFinite(video.currentTime)&&video.currentTime<lastVideoTime;
+      if(rewind||!Number.isFinite(video.currentTime)||performance.now()-lastAnalyzedAt>=1600){
+       previous=null;tracked=null;streak=0;misses=0;scanLiveSnapshotRef.current=null;
+       setScanLiveCorners(null);setScanLiveStatus('searching');
+       if(rewind)lastVideoTime=-1;
+      }
+      scanAutoStateRef.current=pauseScannerAuto(scanAutoStateRef.current);
+      if(scanAutoEnabledRef.current)setScanAutoStatus('paused');
+      if(!disposed)timeout=window.setTimeout(check,400);
+      return;
+     }
+     lastVideoTime=video.currentTime;lastAnalyzedAt=performance.now();
      const factor=Math.min(1,320/Math.max(video.videoWidth,video.videoHeight));
      const width=Math.max(80,Math.round(video.videoWidth*factor)),height=Math.max(80,Math.round(video.videoHeight*factor));
      if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
@@ -337,8 +353,6 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
       if(misses>=2){tracked=null;scanLiveSnapshotRef.current=null;setScanLiveCorners(null);setScanLiveStatus('searching');}
      }
      if(scanAutoEnabledRef.current){
-      const freshVideo=video.currentTime>lastVideoTime;
-      lastVideoTime=video.currentTime;
       const available=freshVideo&&!video.paused&&document.visibilityState==='visible'&&
        scanSplitModeRef.current==='one'&&!scanPinchRef.current&&scanCameraAdjustments.current===0&&
        performance.now()>=scanAutoHoldUntil.current&&!scanCaptureLock.current&&!scanSavingRef.current&&
@@ -367,6 +381,8 @@ export const DocumentScannerScreen:React.FC<Props>=({onBack})=>{
   };
   const onVisibility=()=>{if(document.visibilityState!=='visible'){
    toggleScannerAuto(false);scanLiveSnapshotRef.current=null;
+   previous=null;tracked=null;streak=0;misses=0;lastVideoTime=-1;lastAnalyzedAt=0;
+   setScanLiveCorners(null);setScanLiveStatus('searching');
   }};
   document.addEventListener('visibilitychange',onVisibility);
   timeout=window.setTimeout(check,500);
