@@ -55,3 +55,39 @@ export function scannerLiveStabilizeQuad(previous:LiveQuad,next:LiveQuad):LiveQu
 export function scannerLiveFrameFresh(time:number,lastTime:number):boolean{
  return Number.isFinite(time)&&time>=0&&time>lastTime;
 }
+
+/** A real presented-frame callback, when supported, is stronger evidence than the
+ * media playback clock. Only one callback is awaited per detector iteration. */
+export type ScannerFrameStamp={mediaTime:number;presentedFrames:number|null;kind:'presented'|'clock'};
+type ScannerFrameSource={currentTime:number;
+ requestVideoFrameCallback?:(callback:(now:number,meta:{mediaTime:number;presentedFrames:number})=>void)=>number;
+ cancelVideoFrameCallback?:(handle:number)=>void};
+export function waitForScannerFrame(video:ScannerFrameSource,lastTime:number,lastPresented:number,signal:AbortSignal,timeoutMs=500):Promise<ScannerFrameStamp|null>{
+ if(signal.aborted)return Promise.resolve(null);
+ // Older engines retain the existing clock-only compatibility path.
+ if(typeof video.requestVideoFrameCallback!=='function'){
+  return Promise.resolve(scannerLiveFrameFresh(video.currentTime,lastTime)?{mediaTime:video.currentTime,presentedFrames:null,kind:'clock'}:null);
+ }
+ return new Promise(resolve=>{
+  let settled=false,handle:number|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  const finish=(stamp:ScannerFrameStamp|null)=>{
+   if(settled)return;settled=true;
+   if(timer!==undefined)clearTimeout(timer);
+   signal.removeEventListener('abort',abort);
+   if(handle!==undefined)try{video.cancelVideoFrameCallback?.(handle);}catch{}
+   resolve(stamp);
+  };
+  const abort=()=>finish(null);
+  signal.addEventListener('abort',abort,{once:true});
+  timer=setTimeout(()=>finish(null),Math.max(20,Math.min(1500,timeoutMs)));
+  try{
+   // Never substitute an advancing clock after a supported callback stalls.
+   handle=video.requestVideoFrameCallback!((_now,meta)=>{
+    if(signal.aborted||!Number.isFinite(meta.mediaTime)||meta.mediaTime<0||
+     !Number.isSafeInteger(meta.presentedFrames)||meta.presentedFrames<=lastPresented)return finish(null);
+    finish({mediaTime:meta.mediaTime,presentedFrames:meta.presentedFrames,kind:'presented'});
+   });
+   if(settled&&handle!==undefined)try{video.cancelVideoFrameCallback?.(handle);}catch{}
+  }catch{finish(null);}
+ });
+}

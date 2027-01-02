@@ -78,7 +78,7 @@ const ui=readFileSync(new URL('../studio-ui/src/components/scanner/DocumentScann
 assert.ok(ui.includes('const [scanAutoEnabled,setScanAutoEnabled]=useState(false)'));
 assert.ok(ui.includes('scanAutoStateRef.current=freshScannerAutoState();toggleScannerAuto(false)'));
 assert.ok(ui.includes("document.visibilityState!=='visible'")&&ui.includes('document.removeEventListener(\'visibilitychange\''));
-assert.ok(ui.includes('scannerLiveFrameFresh(video.currentTime,lastVideoTime)')); // fresh-frame gate before sampling
+assert.ok(ui.includes('waitForScannerFrame(video,lastVideoTime,lastPresentedFrames,requestAbort.signal)')); // fresh-frame gate before sampling
 assert.ok(ui.includes('scanCameraAdjustments.current===0')&&ui.includes('!scanPendingFrames.current.length&&!scanFinishRequestedRef.current'));
 assert.ok(ui.includes("scanSplitMode!=='one'")&&ui.includes("performance.now()-request.sampledAt>=1000"));
 const shutter=ui.split('const captureScanFrame=async(request?:ScannerAutoRequest)=>')[1].split('const startScanCamera=')[0];

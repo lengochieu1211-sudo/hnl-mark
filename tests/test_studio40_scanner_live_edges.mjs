@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,scannerLiveFrameFresh}
+import {scannerLiveContainRect,scannerLiveSourceCrop,scannerLiveQuadDelta,scannerLiveBlendQuad,scannerLiveQuadsAgree,scannerLiveStabilizeQuad,scannerLiveFrameFresh,waitForScannerFrame}
  from '../studio-ui/src/services/scannerLiveEdges.ts';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`not close ${a} and ${b}`);
 let scenarios=0;
@@ -52,3 +52,25 @@ assert.equal(scannerLiveFrameFresh(1.25,1),true,'new frame');
 for(const [t,previous] of [[1,1],[.8,1],[NaN,1],[Infinity,1],[-1,-2]])assert.equal(scannerLiveFrameFresh(t,previous),false,'duplicate, rewound or invalid frame');
 assert.equal(scannerLiveFrameFresh(.8,-1),true,'rewind resets state before a fresh check');
 console.log('PASS new frame gating');
+
+// A playback clock can progress without any newly presented frame. Simulate
+// independently controlled metadata and ensure supported callback timeout fails closed.
+let callback, cancelled=0, seq=0;
+const fake={currentTime:1,requestVideoFrameCallback(cb){callback=cb;return ++seq;},cancelVideoFrameCallback(){cancelled++;}};
+const controller=new AbortController();
+let pending=waitForScannerFrame(fake,0,-1,controller.signal,30);
+callback(0,{mediaTime:1,presentedFrames:1});
+assert.equal((await pending).kind,'presented');
+fake.currentTime=100;
+assert.equal(await waitForScannerFrame(fake,1,1,controller.signal,30),null,'advancing playback clock without callback must not create evidence');
+pending=waitForScannerFrame(fake,1,1,controller.signal,30);
+callback(0,{mediaTime:100,presentedFrames:1});
+assert.equal(await pending,null,'repeated presentation count is not new');
+pending=waitForScannerFrame(fake,1,1,controller.signal,30);
+callback(0,{mediaTime:2,presentedFrames:2});
+assert.equal((await pending).presentedFrames,2,'resume on actual frame');
+const aborted=new AbortController();pending=waitForScannerFrame(fake,2,2,aborted.signal,30);aborted.abort();
+assert.equal(await pending,null);assert.ok(cancelled>=5);
+assert.equal((await waitForScannerFrame({currentTime:5},4,-1,controller.signal)).kind,'clock','unsupported engine retains explicit fallback');
+assert.equal(await waitForScannerFrame({currentTime:5},5,-1,controller.signal),null);
+console.log('PASS presented frame: frozen clock, duplicate, resume, cancel and explicit fallback');
